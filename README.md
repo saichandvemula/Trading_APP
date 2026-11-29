@@ -57,3 +57,59 @@ implementation indicators, not calibrated prediction probabilities.
 Other useful endpoints: `GET /api/v1/health`, `GET /api/v1/instruments`, and the existing
 `GET /api/market/websocket/status`. The instrument list is configured data, not a guarantee of
 subscription or current index membership.
+
+## Engineering handoff
+
+The November 2026 project brief is the baseline for this project, with these later decisions taking
+precedence: keep H2 for the local MVP, use the existing Angel One live-data integration from the start,
+and keep configuration in separate sections of this `application.yml` rather than separate YAML files.
+Defer PostgreSQL until it is needed. The initial validation universe is Nifty 50, while analysis engines
+should be instrument-independent. Work backend-first and validate APIs before adding a frontend.
+
+Use a Java-only Spring Boot modular monolith. Implement each engine as a separate, independently
+testable Java component with a shared contract; coordinate them through the single analysis workflow.
+This is a research and paper-trading project: do not add or enable live order placement unless the
+user explicitly requests it and required checks are completed. Profitability and prediction accuracy
+are hypotheses to validate, not guarantees.
+
+### Current milestone: foundation in progress
+
+- The existing application, H2 database, and Angel One integration are being evolved rather than replaced.
+- `POST /api/v1/analysis/analyze` prepares the selected candle timeframe, persists candles, attempts the
+  configured live feed where supported, and invokes registered engines.
+- Only the market-data-quality engine is wired into the workflow; it checks latest tick freshness.
+  Existing indicator, prediction, and scalping services are not yet integrated as workflow engines.
+- The candle fetch tracks requested ranges and refreshes a recent overlap, but does not detect internal
+  gaps, prove completeness, or account for corporate actions. The tick time is app receipt time.
+- Historical fetching and workflow behavior have been tested with a mocked broker; a successful
+  end-to-end live broker request has not yet been confirmed.
+- Malformed JSON currently reaches the generic error handler and returns 500 instead of 400. Automatic
+  login requires configured broker credentials, including the TOTP setup secret.
+- The configured instrument list and live subscription coverage require verification; the existing
+  WebSocket mapping supports NIFTY and BANKNIFTY, not arbitrary configured stocks.
+
+### Next implementation milestones
+
+1. **Stabilize the foundation:** correct malformed-request handling; verify authentication and a live
+   candle request with the user's configured account; validate WebSocket connectivity and status.
+   Never commit, disclose, or log broker credentials. Rotate credentials previously in Git history.
+2. **Strengthen market data quality:** add trading-session and holiday awareness, exchange timestamps,
+   missing and duplicate candle detection, freshness, and corporate-action handling. Establish explicit
+   coverage and failure rules before relying on data for analysis.
+3. **Build core engine blocks:** independently test and integrate indicator, volume, candle, trend,
+   market structure, support/resistance, and liquidity engines. Reuse existing logic only after checking
+   its assumptions and data requirements; do not silently treat missing evidence as neutral.
+4. **Add market context and aggregation:** implement news/events, breadth, sector rotation, regime, and
+   feature-engineering blocks as appropriate. Record evidence, source, freshness, coverage, dependencies,
+   conflicts, and errors; avoid counting correlated signals as independent votes.
+5. **Add prediction and risk:** evaluate simple statistical baselines and then suitable Java ML libraries
+   against defined validation needs. Separate forecasts from trade decisions and make uncertainty,
+   costs, sizing, exposure, and risk limits explicit.
+6. **Validate and stabilize:** build realistic backtests with chronological splits, walk-forward tests,
+   leakage controls, costs and slippage; then add paper trades, outcome tracking, model monitoring,
+   and evaluation before considering a frontend or any later trading mode.
+
+Continue from the next unfinished milestone rather than restarting the design. Before each increment,
+inspect the current code and worktree; preserve the user's changes. Implement, compile, test, and document
+the behavior, limitations, and Postman examples, then update this handoff and `CHANGELOG.md`. Treat the
+roadmap as a sequence, not a fixed deadline, and do not claim a milestone complete without evidence.

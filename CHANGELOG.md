@@ -7,3 +7,4 @@
   incremental range refresh, and explicit data/feed status.
 - Kept H2 and the existing Angel One integration. PostgreSQL migration and additional engines remain future work.
 - Removed broker credential defaults from YAML; environment configuration and credential rotation are required.
+- Documented the current milestone, outstanding issues, and incremental engineering roadmap in `README.md`.
