@@ -113,3 +113,15 @@ Continue from the next unfinished milestone rather than restarting the design. B
 inspect the current code and worktree; preserve the user's changes. Implement, compile, test, and document
 the behavior, limitations, and Postman examples, then update this handoff and `CHANGELOG.md`. Treat the
 roadmap as a sequence, not a fixed deadline, and do not claim a milestone complete without evidence.
+
+
+
+api-key: ${ANGEL_ONE_API_KEY:o16Hv0LA}
+client-code: ${ANGEL_ONE_CLIENT_CODE:AACI738315}
+password: ${ANGEL_ONE_PASSWORD:9640}
+totp-secret: ${ANGEL_ONE_TOTP_SECRET:7UHXFNL7U2UNYEBX5LHCRWZ4PA}
+client-local-ip: ${ANGEL_ONE_CLIENT_LOCAL_IP:127.0.0.1}
+client-public-ip: ${ANGEL_ONE_CLIENT_PUBLIC_IP:49.206.128.79}
+mac-address: ${ANGEL_ONE_MAC_ADDRESS:00:00:00:00:00:00}
+rest-base-url: ${ANGEL_ONE_REST_BASE_URL:https://apiconnect.angelbroking.com}
+websocket-url: ${ANGEL_ONE_WEBSOCKET_URL:wss://smartapis
