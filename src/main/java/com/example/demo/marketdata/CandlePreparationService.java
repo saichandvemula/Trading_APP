@@ -1,0 +1,147 @@
+package com.example.demo.marketdata;
+
+import com.example.demo.domain.AuthSessionEntity;
+import com.example.demo.dto.LoginRequest;
+import com.example.demo.exception.AuthenticationRequiredException;
+import com.example.demo.exception.SmartApiException;
+import com.example.demo.service.AuthService;
+import com.example.demo.service.SmartApiClient;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.DateTimeException;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+
+@Service
+public class CandlePreparationService {
+    private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Kolkata");
+    private static final DateTimeFormatter BROKER_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    private final InstrumentResolver instrumentResolver;
+    private final CandleSettings settings;
+    private final CandleFetchCoverageRepository coverage;
+    private final CandleStore store;
+    private final AuthService auth;
+    private final SmartApiClient client;
+
+    public CandlePreparationService(
+            InstrumentResolver instrumentResolver, CandleSettings settings,
+            CandleFetchCoverageRepository coverage, CandleStore store, AuthService auth, SmartApiClient client
+    ) {
+        this.instrumentResolver = instrumentResolver;
+        this.settings = settings;
+        this.coverage = coverage;
+        this.store = store;
+        this.auth = auth;
+        this.client = client;
+    }
+
+    public synchronized PreparedCandles prepare(String symbol, CandleTimeframe timeframe) {
+        InstrumentResolver.Instrument instrument = instrumentResolver.resolve(symbol);
+        int days = timeframe.lookbackDays(settings);
+        Instant through = Instant.now().truncatedTo(ChronoUnit.MINUTES);
+        Instant from = through.atZone(MARKET_ZONE).toLocalDate().minusDays(days)
+                .atStartOfDay(MARKET_ZONE).toInstant();
+        AuthSessionEntity session;
+        try {
+            session = auth.requireSession();
+        } catch (AuthenticationRequiredException exception) {
+            auth.login(LoginRequest.useConfiguredCredentials());
+            session = auth.requireSession();
+        }
+
+        Optional<CandleFetchCoverage> existing = coverage.findByExchangeAndSymbolTokenAndTimeframe(
+                instrument.exchange(), instrument.token(), timeframe.label());
+        List<CandleObservation> fetched = new ArrayList<>();
+        Instant coveredFrom = from;
+        Instant coveredThrough = through;
+        boolean refreshEmpty;
+        if (existing.isEmpty()) {
+            fetched.addAll(fetch(session, instrument, timeframe, from, through));
+            refreshEmpty = fetched.isEmpty();
+        } else {
+            CandleFetchCoverage range = existing.get();
+            if (from.isBefore(range.getFetchedFrom())) {
+                Instant prefixEnd = range.getFetchedFrom().isBefore(through) ? range.getFetchedFrom() : through;
+                List<CandleObservation> prefix = fetch(session, instrument, timeframe, from, prefixEnd);
+                fetched.addAll(prefix);
+                if (prefix.isEmpty()) {
+                    coveredFrom = range.getFetchedFrom();
+                }
+            }
+            Instant overlap = range.getFetchedThrough().minus(settings.refreshOverlapDays(), ChronoUnit.DAYS);
+            Instant refreshFrom = overlap.isAfter(from) ? overlap : from;
+            if (refreshFrom.isAfter(through)) {
+                refreshFrom = from;
+            }
+            List<CandleObservation> refresh = fetch(session, instrument, timeframe, refreshFrom, through);
+            refreshEmpty = refresh.isEmpty();
+            if (refreshEmpty) {
+                coveredThrough = range.getFetchedThrough();
+            }
+            fetched.addAll(refresh);
+        }
+        List<CandleObservation> stored = store.saveAndLoad(
+                instrument, timeframe, from, through, coveredFrom, coveredThrough, fetched);
+        String status = stored.isEmpty() ? "NO_DATA" : refreshEmpty ? "REFRESH_EMPTY" : "AVAILABLE";
+        String message = switch (status) {
+            case "NO_DATA" -> "No candles available for the requested period; check broker data availability.";
+            case "REFRESH_EMPTY" -> "Broker returned no new candles; stored candles may be stale.";
+            default -> "Missing or incorrect candles within fetched ranges have not been verified.";
+        };
+        CandlePreparation summary = new CandlePreparation(
+                "ANGEL_ONE_HISTORICAL", instrument.exchange(), instrument.token(), timeframe.label(),
+                days, from, through, stored.size(), fetched.size(), status, message);
+        return new PreparedCandles(summary, stored);
+    }
+
+    private List<CandleObservation> fetch(
+            AuthSessionEntity session, InstrumentResolver.Instrument instrument, CandleTimeframe timeframe,
+            Instant from, Instant through
+    ) {
+        JsonNode data = client.candleData(
+                session.getJwtToken(), instrument.exchange(), instrument.token(), timeframe.brokerInterval(),
+                BROKER_FORMAT.format(from.atZone(MARKET_ZONE)), BROKER_FORMAT.format(through.atZone(MARKET_ZONE))
+        ).path("data");
+        if (!data.isArray()) {
+            throw new SmartApiException("SmartAPI historical response did not include a data array");
+        }
+        List<CandleObservation> result = new ArrayList<>();
+        for (JsonNode row : data) {
+            try {
+                if (!row.isArray() || row.size() < 6 || !row.path(0).isTextual()
+                        || !row.path(5).isIntegralNumber() || !row.path(5).canConvertToLong()) {
+                    throw new IllegalArgumentException("Invalid candle fields");
+                }
+                Instant time = OffsetDateTime.parse(row.get(0).asText()).toInstant();
+                BigDecimal open = new BigDecimal(row.get(1).asText());
+                BigDecimal high = new BigDecimal(row.get(2).asText());
+                BigDecimal low = new BigDecimal(row.get(3).asText());
+                BigDecimal close = new BigDecimal(row.get(4).asText());
+                long volume = row.get(5).longValue();
+                if (time.isBefore(from) || time.isAfter(through) || low.signum() < 0 || volume < 0
+                        || high.compareTo(low) < 0 || open.compareTo(low) < 0 || open.compareTo(high) > 0
+                        || close.compareTo(low) < 0 || close.compareTo(high) > 0) {
+                    throw new IllegalArgumentException("Invalid candle range or values");
+                }
+                result.add(new CandleObservation(time, open, high, low, close, volume));
+            } catch (IllegalArgumentException | DateTimeException exception) {
+                throw new SmartApiException("SmartAPI returned an invalid historical candle", exception);
+            }
+        }
+        return result;
+    }
+
+    public record PreparedCandles(CandlePreparation summary, List<CandleObservation> candles) {
+        public PreparedCandles {
+            candles = List.copyOf(candles);
+        }
+    }
+}

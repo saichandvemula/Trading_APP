@@ -48,12 +48,12 @@ management:
         include: health,info,metrics
 
 angel-one:
-  api-key: ${ANGEL_ONE_API_KEY:o16Hv0LA}
-  client-code: ${ANGEL_ONE_CLIENT_CODE:AACI738315}
-  password: ${ANGEL_ONE_PASSWORD:9640}
-  totp-secret: ${ANGEL_ONE_TOTP_SECRET:7UHXFNL7U2UNYEBX5LHCRWZ4PA}
+  api-key: ${ANGEL_ONE_API_KEY:}
+  client-code: ${ANGEL_ONE_CLIENT_CODE:}
+  password: ${ANGEL_ONE_PASSWORD:}
+  totp-secret: ${ANGEL_ONE_TOTP_SECRET:}
   client-local-ip: ${ANGEL_ONE_CLIENT_LOCAL_IP:127.0.0.1}
-  client-public-ip: ${ANGEL_ONE_CLIENT_PUBLIC_IP:49.206.128.79}
+  client-public-ip: ${ANGEL_ONE_CLIENT_PUBLIC_IP:}
   mac-address: ${ANGEL_ONE_MAC_ADDRESS:00:00:00:00:00:00}
   rest-base-url: ${ANGEL_ONE_REST_BASE_URL:https://apiconnect.angelbroking.com}
   websocket-url: ${ANGEL_ONE_WEBSOCKET_URL:wss://smartapisocket.angelone.in/smart-stream}
@@ -125,3 +125,15 @@ trading:
     min-confidence: ${SIGNAL_MIN_CONFIDENCE:55}
     volume-spike-multiplier: ${VOLUME_SPIKE_MULTIPLIER:1.8}
     sideways-score-threshold: ${SIDEWAYS_SCORE_THRESHOLD:20}
+  scalping:
+    min-ticks: ${SCALPING_MIN_TICKS:5}
+    lookback-minutes: ${SCALPING_LOOKBACK_MINUTES:15}
+    stale-after-seconds: ${SCALPING_STALE_AFTER_SECONDS:90}
+    min-move-percent: ${SCALPING_MIN_MOVE_PERCENT:0.08}
+    strong-move-percent: ${SCALPING_STRONG_MOVE_PERCENT:0.20}
+  data-quality:
+    stale-after-seconds: ${MARKET_DATA_STALE_AFTER_SECONDS:60}
+  candles:
+    one-minute-lookback-days: ${CANDLE_ONE_MINUTE_LOOKBACK_DAYS:5}
+    one-day-lookback-days: ${CANDLE_ONE_DAY_LOOKBACK_DAYS:60}
+    refresh-overlap-days: ${CANDLE_REFRESH_OVERLAP_DAYS:1}

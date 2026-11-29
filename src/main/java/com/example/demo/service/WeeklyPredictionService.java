@@ -6,6 +6,7 @@ import com.example.demo.domain.SignalDirection;
 import com.example.demo.dto.AdvancedTechnicalSummaryDto;
 import com.example.demo.dto.HistoricalCandleDto;
 import com.example.demo.dto.Nifty50WeeklyPredictionResponse;
+import com.example.demo.dto.RiskAssessmentDto;
 import com.example.demo.dto.WeeklyPredictionResponse;
 import com.example.demo.dto.WeeklyPredictionSummaryDto;
 import com.example.demo.dto.WeeklyTradePlanDto;
@@ -128,10 +129,22 @@ public class WeeklyPredictionService {
         BigDecimal atrPercent = percentOf(atr14, last.close());
         BigDecimal support = lowestLow(candles);
         BigDecimal resistance = highestHigh(candles);
+        List<HistoricalCandleDto> previousCandles = candles.size() > 1 ? candles.subList(0, candles.size() - 1) : candles;
+        BigDecimal previousSupport = lowestLow(previousCandles);
+        BigDecimal previousResistance = highestHigh(previousCandles);
         BigDecimal closePositionPercent = closePosition(last.close(), support, resistance);
         BigDecimal averageVolume = averageVolume(candles);
         BigDecimal latestVolumeRatio = volumeRatio(last.volume(), averageVolume);
         List<CandlestickPattern> candlestickPatterns = detectCandlestickPatterns(candles);
+        RiskAssessmentDto riskAssessment = riskAssessment(
+                last,
+                ema5,
+                ema20,
+                atrPercent,
+                previousSupport,
+                previousResistance,
+                latestVolumeRatio
+        );
 
         int greenDays = 0;
         int redDays = 0;
@@ -234,6 +247,11 @@ public class WeeklyPredictionService {
             reasons.add("ATR volatility is high, confidence adjusted lower");
         }
 
+        if (riskAssessment.falseBreakoutRisk() || riskAssessment.falseBreakdownRisk() || riskAssessment.liquidityTrapRisk()) {
+            score = score * 80 / 100;
+            reasons.add("risk filters detected " + riskAssessment.riskLevel().toLowerCase(Locale.ENGLISH) + " setup risk");
+        }
+
         int confidence = Math.min(Math.abs(score), 100);
         SignalDirection direction;
         if (confidence < 20) {
@@ -275,6 +293,7 @@ public class WeeklyPredictionService {
                         volumeSignal(latestVolumeRatio)
                 ),
                 tradePlan,
+                riskAssessment,
                 String.join("; ", reasons),
                 Instant.now(),
                 candles
@@ -748,6 +767,101 @@ public class WeeklyPredictionService {
             return "WEAK";
         }
         return "NORMAL";
+    }
+
+    private RiskAssessmentDto riskAssessment(
+            HistoricalCandleDto latest,
+            BigDecimal ema5,
+            BigDecimal ema20,
+            BigDecimal atrPercent,
+            BigDecimal previousSupport,
+            BigDecimal previousResistance,
+            BigDecimal latestVolumeRatio
+    ) {
+        BigDecimal emaSpreadPercent = percentOf(ema5.subtract(ema20).abs(), ema20);
+        BigDecimal upperWickPercent = wickPercent(upperWick(latest), latest);
+        BigDecimal lowerWickPercent = wickPercent(lowerWick(latest), latest);
+        BigDecimal closeLocation = closeLocation(latest);
+
+        boolean highVolume = latestVolumeRatio.compareTo(new BigDecimal("1.50")) >= 0;
+        boolean falseBreakout = latest.high().compareTo(previousResistance) > 0
+                && latest.close().compareTo(previousResistance) < 0
+                && upperWickPercent.compareTo(new BigDecimal("35")) >= 0;
+        boolean falseBreakdown = latest.low().compareTo(previousSupport) < 0
+                && latest.close().compareTo(previousSupport) > 0
+                && lowerWickPercent.compareTo(new BigDecimal("35")) >= 0;
+        boolean liquidityTrap = highVolume
+                && (falseBreakout
+                || falseBreakdown
+                || closeLocation.compareTo(new BigDecimal("0.20")) <= 0
+                || closeLocation.compareTo(new BigDecimal("0.80")) >= 0);
+
+        List<String> warnings = new ArrayList<>();
+        if (falseBreakout) {
+            warnings.add("Latest candle pierced resistance but closed back below it");
+        }
+        if (falseBreakdown) {
+            warnings.add("Latest candle pierced support but closed back above it");
+        }
+        if (liquidityTrap) {
+            warnings.add("Volume expanded while price closed near an extreme or rejected a breakout zone");
+        }
+        if (atrPercent.compareTo(new BigDecimal("4.00")) > 0) {
+            warnings.add("High ATR regime can create wide whipsaws");
+        }
+        if (emaSpreadPercent.compareTo(new BigDecimal("0.25")) < 0) {
+            warnings.add("EMA5 and EMA20 are compressed, trend strength is weak");
+        }
+
+        String riskLevel = "LOW";
+        if (falseBreakout || falseBreakdown || liquidityTrap) {
+            riskLevel = "HIGH";
+        } else if (atrPercent.compareTo(new BigDecimal("4.00")) > 0
+                || emaSpreadPercent.compareTo(new BigDecimal("0.25")) < 0) {
+            riskLevel = "MEDIUM";
+        }
+
+        return new RiskAssessmentDto(
+                marketRegime(latest.close(), ema5, ema20, emaSpreadPercent, atrPercent),
+                riskLevel,
+                liquidityTrap,
+                falseBreakout,
+                falseBreakdown,
+                round(emaSpreadPercent),
+                round(upperWickPercent),
+                round(lowerWickPercent),
+                warnings
+        );
+    }
+
+    private String marketRegime(
+            BigDecimal close,
+            BigDecimal ema5,
+            BigDecimal ema20,
+            BigDecimal emaSpreadPercent,
+            BigDecimal atrPercent
+    ) {
+        if (atrPercent.compareTo(new BigDecimal("4.00")) > 0) {
+            return "VOLATILE";
+        }
+        if (emaSpreadPercent.compareTo(new BigDecimal("0.25")) < 0) {
+            return "RANGE_BOUND";
+        }
+        if (close.compareTo(ema20) > 0 && ema5.compareTo(ema20) > 0) {
+            return "TRENDING_BULLISH";
+        }
+        if (close.compareTo(ema20) < 0 && ema5.compareTo(ema20) < 0) {
+            return "TRENDING_BEARISH";
+        }
+        return "MIXED";
+    }
+
+    private BigDecimal wickPercent(BigDecimal wick, HistoricalCandleDto candle) {
+        BigDecimal range = candleRange(candle);
+        if (range.compareTo(BigDecimal.ZERO) == 0) {
+            return BigDecimal.ZERO;
+        }
+        return wick.multiply(BigDecimal.valueOf(100)).divide(range, 4, RoundingMode.HALF_UP);
     }
 
     private String resolveSymbolToken(String stockName, String requestedSymbolToken) {

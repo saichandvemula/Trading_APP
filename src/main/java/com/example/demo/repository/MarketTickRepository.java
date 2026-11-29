@@ -9,5 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface MarketTickRepository extends JpaRepository<MarketTickEntity, Long> {
     Optional<MarketTickEntity> findTopBySymbolOrderByTickTimeDesc(String symbol);
 
+    Optional<MarketTickEntity> findTopByStockNameOrderByTickTimeDesc(String stockName);
+
     List<MarketTickEntity> findByStockNameAndTickTimeAfterOrderByTickTimeDesc(String stockName, Instant tickTime);
 }

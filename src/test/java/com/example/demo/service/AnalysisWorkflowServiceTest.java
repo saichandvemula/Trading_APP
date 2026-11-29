@@ -1,0 +1,77 @@
+package com.example.demo.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.example.demo.analysis.AnalysisContext;
+import com.example.demo.analysis.AnalysisEngine;
+import com.example.demo.analysis.AnalysisResult;
+import com.example.demo.analysis.AnalysisWorkflowResponse;
+import com.example.demo.marketdata.CandlePreparationService;
+import com.example.demo.marketdata.CandleTimeframe;
+import com.example.demo.marketdata.LiveFeedPreparation;
+import com.example.demo.marketdata.LiveFeedPreparationService;
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class AnalysisWorkflowServiceTest {
+
+    @Test
+    void includesFailuresAndContinuesRunningOtherEngines() {
+        AnalysisEngine failingEngine = new AnalysisEngine() {
+            @Override
+            public String getEngineName() {
+                return "failing-engine";
+            }
+
+            @Override
+            public AnalysisResult analyze(AnalysisContext context) {
+                throw new IllegalStateException("test failure");
+            }
+        };
+        AnalysisEngine successfulEngine = new AnalysisEngine() {
+            @Override
+            public String getEngineName() {
+                return "successful-engine";
+            }
+
+            @Override
+            public AnalysisResult analyze(AnalysisContext context) {
+                return new AnalysisResult(
+                        context.instrument(),
+                        getEngineName(),
+                        "1.0",
+                        context.timeframe(),
+                        Instant.now(),
+                        "FRESH",
+                        100,
+                        List.of("test evidence"),
+                        null,
+                        "test",
+                        AnalysisResult.Status.SUCCESS,
+                        null
+                );
+            }
+        };
+
+        CandlePreparationService candles = mock(CandlePreparationService.class);
+        LiveFeedPreparationService feed = mock(LiveFeedPreparationService.class);
+        when(candles.prepare("NIFTY", CandleTimeframe.ONE_MINUTE))
+                .thenReturn(new CandlePreparationService.PreparedCandles(null, List.of()));
+        when(feed.prepare("NIFTY")).thenReturn(new LiveFeedPreparation("DISABLED", "disabled"));
+        AnalysisWorkflowResponse response = new AnalysisWorkflowService(List.of(failingEngine, successfulEngine), candles, feed)
+                .analyze("nifty", "1m");
+
+        assertEquals("NIFTY", response.instrument());
+        assertEquals(2, response.totalEngines());
+        assertEquals(1, response.successfulEngines());
+        assertEquals(1, response.failedEngines());
+        assertEquals(50, response.coveragePercent());
+        assertEquals(AnalysisResult.Status.FAILED, response.results().get(0).status());
+        assertNotNull(response.results().get(0).error());
+        assertEquals(AnalysisResult.Status.SUCCESS, response.results().get(1).status());
+    }
+}

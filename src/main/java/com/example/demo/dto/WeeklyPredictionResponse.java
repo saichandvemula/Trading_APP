@@ -18,6 +18,7 @@ public record WeeklyPredictionResponse(
         BigDecimal lastClose,
         AdvancedTechnicalSummaryDto advancedTechnical,
         WeeklyTradePlanDto tradePlan,
+        RiskAssessmentDto riskAssessment,
         String reason,
         Instant generatedAt,
         List<HistoricalCandleDto> candles

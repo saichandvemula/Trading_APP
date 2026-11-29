@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -37,6 +38,7 @@ public class AngelOneWebSocketService {
     private final MarketDataService marketDataService;
     private final ObjectMapper objectMapper;
     private volatile WebSocketSession session;
+    private CompletableFuture<WebSocketSession> pendingConnection;
 
     public AngelOneWebSocketService(
             AngelOneProperties properties,
@@ -66,6 +68,17 @@ public class AngelOneWebSocketService {
     }
 
     public synchronized boolean connect() {
+        connectAsync();
+        return true;
+    }
+
+    public synchronized CompletableFuture<WebSocketSession> connectAsync() {
+        if (isConnected()) {
+            return CompletableFuture.completedFuture(session);
+        }
+        if (pendingConnection != null && !pendingConnection.isDone()) {
+            return pendingConnection;
+        }
         AuthSessionEntity auth = authService.requireSession();
         WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
         headers.set("Authorization", auth.getJwtToken());
@@ -74,8 +87,8 @@ public class AngelOneWebSocketService {
         headers.set("x-feed-token", auth.getFeedToken());
 
         StandardWebSocketClient client = new StandardWebSocketClient();
-        client.execute(new Handler(), headers, URI.create(properties.websocketUrl()));
-        return true;
+        pendingConnection = client.execute(new Handler(), headers, URI.create(properties.websocketUrl()));
+        return pendingConnection;
     }
 
     public boolean isConnected() {

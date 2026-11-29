@@ -95,6 +95,7 @@ public class MarketDataController {
         return indicatorService.summarize(stockName);
     }
 
+    
     /*
      * Returns the latest market direction for the requested stock name.
      * Direction can be BULLISH, BEARISH, SIDEWAYS, or NO_TRADE.
