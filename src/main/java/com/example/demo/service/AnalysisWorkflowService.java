@@ -36,7 +36,8 @@ public class AnalysisWorkflowService {
                 candlePreparationService.prepare(normalizedInstrument, selectedTimeframe);
         LiveFeedPreparation liveFeed = liveFeedPreparationService.prepare(normalizedInstrument);
         AnalysisContext context = new AnalysisContext(
-                normalizedInstrument, selectedTimeframe.label(), Instant.now(), prepared.candles());
+                normalizedInstrument, selectedTimeframe.label(), Instant.now(), prepared.candles(),
+                prepared.summary().status());
         List<AnalysisResult> results = engines.stream()
                 .map(engine -> runEngine(engine, context))
                 .toList();

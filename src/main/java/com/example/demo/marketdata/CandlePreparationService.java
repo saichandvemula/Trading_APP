@@ -17,10 +17,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class CandlePreparationService {
+    private static final Logger log = LoggerFactory.getLogger(CandlePreparationService.class);
     private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Kolkata");
     private static final DateTimeFormatter BROKER_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -106,11 +109,24 @@ public class CandlePreparationService {
             AuthSessionEntity session, InstrumentResolver.Instrument instrument, CandleTimeframe timeframe,
             Instant from, Instant through
     ) {
-        JsonNode data = client.candleData(
+        JsonNode response = client.candleData(
                 session.getJwtToken(), instrument.exchange(), instrument.token(), timeframe.brokerInterval(),
                 BROKER_FORMAT.format(from.atZone(MARKET_ZONE)), BROKER_FORMAT.format(through.atZone(MARKET_ZONE))
-        ).path("data");
+        );
+        JsonNode data = response.path("data");
         if (!data.isArray()) {
+            JsonNode status = response.path("status");
+            JsonNode errorCode = response.path("errorcode");
+            String safeErrorCode = errorCode.isTextual() && errorCode.asText().matches("[A-Za-z0-9_-]{1,32}")
+                    ? errorCode.asText() : "unavailable";
+            log.warn("Unexpected historical candle response: exchange={}, symbolToken={}, interval={}, from={}, through={}, "
+                            + "responseType={}, status={}, errorCode={}, dataType={}, dataShape={}",
+                    instrument.exchange(), instrument.token(), timeframe.brokerInterval(),
+                    BROKER_FORMAT.format(from.atZone(MARKET_ZONE)),
+                    BROKER_FORMAT.format(through.atZone(MARKET_ZONE)),
+                    response.getNodeType(),
+                    status.isBoolean() ? status.asText() : "missing-or-invalid",
+                    safeErrorCode, data.getNodeType(), describeDataShape(data));
             throw new SmartApiException("SmartAPI historical response did not include a data array");
         }
         List<CandleObservation> result = new ArrayList<>();
@@ -137,6 +153,26 @@ public class CandlePreparationService {
             }
         }
         return result;
+    }
+
+    private String describeDataShape(JsonNode data) {
+        if (!data.isTextual()) {
+            return "not-a-string";
+        }
+        String text = data.textValue().trim();
+        if (text.isEmpty()) {
+            return "empty-string";
+        }
+        if (text.startsWith("[")) {
+            return "string-starting-with-array";
+        }
+        if (text.startsWith("{")) {
+            return "string-starting-with-object";
+        }
+        if ("null".equalsIgnoreCase(text)) {
+            return "string-null";
+        }
+        return "other-string";
     }
 
     public record PreparedCandles(CandlePreparation summary, List<CandleObservation> candles) {

@@ -10,6 +10,7 @@ import com.example.demo.analysis.AnalysisEngine;
 import com.example.demo.analysis.AnalysisResult;
 import com.example.demo.analysis.AnalysisWorkflowResponse;
 import com.example.demo.marketdata.CandlePreparationService;
+import com.example.demo.marketdata.CandlePreparation;
 import com.example.demo.marketdata.CandleTimeframe;
 import com.example.demo.marketdata.LiveFeedPreparation;
 import com.example.demo.marketdata.LiveFeedPreparationService;
@@ -60,7 +61,10 @@ class AnalysisWorkflowServiceTest {
         CandlePreparationService candles = mock(CandlePreparationService.class);
         LiveFeedPreparationService feed = mock(LiveFeedPreparationService.class);
         when(candles.prepare("NIFTY", CandleTimeframe.ONE_MINUTE))
-                .thenReturn(new CandlePreparationService.PreparedCandles(null, List.of()));
+                .thenReturn(new CandlePreparationService.PreparedCandles(
+                        new CandlePreparation("test", "NSE", "token", "1m", 5,
+                                Instant.now(), Instant.now(), 0, 0, "NO_DATA", "no data"),
+                        List.of()));
         when(feed.prepare("NIFTY")).thenReturn(new LiveFeedPreparation("DISABLED", "disabled"));
         AnalysisWorkflowResponse response = new AnalysisWorkflowService(List.of(failingEngine, successfulEngine), candles, feed)
                 .analyze("nifty", "1m");

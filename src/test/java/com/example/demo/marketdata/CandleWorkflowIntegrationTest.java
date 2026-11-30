@@ -1,6 +1,7 @@
 package com.example.demo.marketdata;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.reset;
@@ -10,6 +11,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.demo.domain.AuthSessionEntity;
 import com.example.demo.exception.AuthenticationRequiredException;
 import com.example.demo.service.AuthService;
@@ -26,6 +30,7 @@ import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -67,7 +72,11 @@ class CandleWorkflowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candleData.lookbackCalendarDays").value(5))
                 .andExpect(jsonPath("$.candleData.storedCandles").value(1))
-                .andExpect(jsonPath("$.liveFeed.status").value("DISABLED"));
+                .andExpect(jsonPath("$.liveFeed.status").value("DISABLED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'candle-indicators')].signal")
+                        .value("INSUFFICIENT_DATA"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'candle-indicators')].status")
+                        .value("DEGRADED"));
         analyze("NIFTY", "1m")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candleData.storedCandles").value(1));
@@ -87,6 +96,79 @@ class CandleWorkflowIntegrationTest {
         LocalDateTime refreshFrom = LocalDateTime.parse(from.getAllValues().get(1), format);
         assertEquals(LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(5), initialFrom.toLocalDate());
         assertTrue(refreshFrom.isAfter(initialFrom.plusDays(2)));
+    }
+
+    @Test
+    void workflowCalculatesIndicatorsFromPreparedBrokerCandles() throws Exception {
+        ObjectNode response = mapper.createObjectNode();
+        ArrayNode data = response.putArray("data");
+        Instant start = Instant.now().truncatedTo(ChronoUnit.MINUTES).minus(51, ChronoUnit.MINUTES);
+        for (int i = 0; i < 50; i++) {
+            int price = i + 1;
+            data.addArray().add(start.plus(i, ChronoUnit.MINUTES).atZone(ZoneId.of("Asia/Kolkata"))
+                            .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                    .add(price).add(price).add(price).add(price).add(0);
+        }
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(response);
+
+        analyze("NIFTY", "1m")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candleData.storedCandles").value(50))
+                .andExpect(jsonPath("$.totalEngines").value(8))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'volume')].status").value("DEGRADED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'trend')].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'market-structure')].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'support-resistance')].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].signal").value("INDEX_DEPTH_UNSUPPORTED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'candle-indicators')].status")
+                        .value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'candle-indicators')].evidence",
+                        org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem("SMA(50): 25.5000"))));
+    }
+
+    @Test
+    void workflowReportsDetectedCandlestickPattern() throws Exception {
+        ObjectNode response = mapper.createObjectNode();
+        ArrayNode data = response.putArray("data");
+        Instant start = Instant.now().truncatedTo(ChronoUnit.MINUTES).minus(3, ChronoUnit.MINUTES);
+        data.addArray().add(start.atZone(ZoneId.of("Asia/Kolkata")).toOffsetDateTime().toString())
+                .add(110).add(111).add(99).add(100).add(10);
+        data.addArray().add(start.plusSeconds(60).atZone(ZoneId.of("Asia/Kolkata")).toOffsetDateTime().toString())
+                .add(99).add(112).add(98).add(111).add(10);
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(response);
+        analyze("NIFTY", "1m")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[?(@.engineName == 'candlestick-patterns')].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'candlestick-patterns')].evidence",
+                        org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem(
+                                org.hamcrest.Matchers.containsString("BULLISH_ENGULFING")))));
+    }
+
+    @Test
+    void workflowFetchesStockDepthAndReportsBrokerFailuresIndependently() throws Exception {
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(response("101"));
+        ObjectNode quoteResponse = mapper.createObjectNode();
+        ObjectNode quote = quoteResponse.putObject("data").putArray("fetched").addObject();
+        quote.put("exchange", "NSE").put("symbolToken", "3045");
+        quote.put("exchFeedTime", DateTimeFormatter.ofPattern("dd-MMM-uuuu HH:mm:ss", java.util.Locale.ENGLISH)
+                .withZone(ZoneId.of("Asia/Kolkata")).format(Instant.now()));
+        ObjectNode depth = quote.putObject("depth");
+        depth.putArray("buy").addObject().put("price", 100).put("quantity", 10);
+        depth.putArray("sell").addObject().put("price", 101).put("quantity", 20);
+        when(client.fullMarketQuote("test-token", "NSE", java.util.List.of("3045")))
+                .thenReturn(quoteResponse)
+                .thenThrow(new com.example.demo.exception.SmartApiException("Quote request failed"));
+
+        analyze("SBIN", "1m").andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].signal").value("ORDER_BOOK_AVAILABLE"));
+        analyze("SBIN", "1m").andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].status").value("FAILED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].error").value("Quote request failed"));
+        verify(client, org.mockito.Mockito.times(2)).fullMarketQuote("test-token", "NSE", java.util.List.of("3045"));
     }
 
     @Test
@@ -117,6 +199,72 @@ class CandleWorkflowIntegrationTest {
         analyze("NIFTY", "1m").andExpect(status().isBadGateway());
         assertEquals(0, candles.count());
         assertEquals(0, coverage.count());
+    }
+
+    @Test
+    void logsOnlySafeMetadataForUnexpectedCandleResponse() throws Exception {
+        ObjectNode response = mapper.createObjectNode();
+        response.put("status", true);
+        response.put("errorcode", "AB123");
+        response.put("message", "private-message");
+        response.putNull("data");
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(response);
+        Logger logger = (Logger) LoggerFactory.getLogger(CandlePreparationService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            analyze("NIFTY", "1m").andExpect(status().isBadGateway());
+            assertEquals(1, appender.list.size());
+            String message = appender.list.get(0).getFormattedMessage();
+            assertTrue(message.contains("status=true"));
+            assertTrue(message.contains("errorCode=AB123"));
+            assertTrue(message.contains("dataType=NULL"));
+            assertTrue(message.contains("dataShape=not-a-string"));
+            assertTrue(message.contains("responseType=OBJECT"));
+            assertTrue(message.contains("symbolToken=99926000"));
+            assertTrue(message.contains("interval=ONE_MINUTE"));
+            assertTrue(!message.contains("private-message"));
+            assertTrue(!message.contains("test-token"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void categorizesStringPayloadsWithoutLoggingTheirContents() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(CandlePreparationService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            String[][] cases = {
+                    {"", "empty-string"},
+                    {"  [private-token]", "string-starting-with-array"},
+                    {" {private-token}", "string-starting-with-object"},
+                    {" null ", "string-null"},
+                    {"private-token", "other-string"}
+            };
+            for (String[] testCase : cases) {
+                ObjectNode response = mapper.createObjectNode();
+                response.put("data", testCase[0]);
+                when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                        .thenReturn(response);
+                appender.list.clear();
+                analyze("NIFTY", "1m").andExpect(status().isBadGateway());
+                assertEquals(1, appender.list.size());
+                String message = appender.list.get(0).getFormattedMessage();
+                assertTrue(message.contains("dataType=STRING"));
+                assertTrue(message.contains("dataShape=" + testCase[1]));
+                assertFalse(message.contains("private-token"));
+                assertFalse(message.contains("test-token"));
+            }
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     @Test

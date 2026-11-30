@@ -64,6 +64,9 @@ public class SmartApiClient {
     }
 
     private JsonNode post(String path, Object body, String jwtToken) {
+        if (properties.apiKey() == null || properties.apiKey().isBlank()) {
+            throw new SmartApiException("Angel One API key is missing. Configure ANGEL_ONE_API_KEY.");
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(java.util.List.of(MediaType.APPLICATION_JSON));
@@ -86,6 +89,13 @@ public class SmartApiClient {
             );
             if (response == null) {
                 throw new SmartApiException("SmartAPI returned an empty response");
+            }
+            if (response.path("success").isBoolean() && !response.path("success").booleanValue()) {
+                String code = response.path("errorCode").asText("");
+                if ("AG8004".equals(code)) {
+                    throw new SmartApiException("Angel One rejected the API key (AG8004). Check ANGEL_ONE_API_KEY.");
+                }
+                throw new SmartApiException(response.path("message").asText("SmartAPI request failed"));
             }
             if (response.has("status") && !response.path("status").asBoolean()) {
                 throw new SmartApiException(response.path("message").asText("SmartAPI request failed"));

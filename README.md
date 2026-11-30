@@ -1,8 +1,9 @@
 # Trading research platform
 
 The application is a Java/Spring Boot modular monolith using H2 and the existing Angel One integration.
-The analysis workflow currently includes one separate engine: live-tick freshness. It is not a forecast
-or a trading recommendation. Live order placement is not part of this workflow.
+The analysis workflow includes separate live-tick freshness, candle-indicator, candlestick-pattern,
+volume, trend, market-structure, support/resistance, and liquidity components. None is a forecast or
+a trading recommendation. Live order placement is not part of this workflow.
 
 ## Configuration and startup
 
@@ -54,6 +55,63 @@ or `NO_DATA`. Its timestamp is the app's receipt time, not an exchange timestamp
 freshness limit is configured under `trading.data-quality`. `confidence` and `coveragePercent` are
 implementation indicators, not calibrated prediction probabilities.
 
+The `candle-indicators` engine computes 20- and 50-candle simple moving averages of closing prices
+from the most recent 50 completed candles, reporting the values in `evidence`. Minute candles are
+complete after one minute; the current market-date daily candle is conservatively excluded even after
+the close. The engine returns `INSUFFICIENT_DATA` and `DEGRADED` when fewer than 50 completed candles
+are available, and marks calculations `DEGRADED` when the broker refresh was empty. Default daily
+lookback of 60 calendar days may not provide 50 trading-day candles. Missing sessions and older data
+corrections are not verified; `SUCCESS` means the calculation completed, not that data is complete,
+fresh, or suitable for a trade. No validity window or forecast confidence is asserted.
+
+The `candlestick-patterns` engine evaluates only the latest completed candle and, for two-candle
+patterns, the immediately preceding completed candle. Implemented identifiers are in the Java
+`CandlestickPattern` enum and appear by name in `evidence`:
+
+- `DOJI`: body is at most 10% of the high-low range.
+- `HAMMER` and `SHOOTING_STAR`: nonzero body at most 30% of the range, dominant lower or upper
+  shadow respectively at least twice the body, opposite shadow no longer than the body.
+- `BULLISH_ENGULFING` / `BEARISH_ENGULFING`: opposite-colored bodies with the latest body containing
+  the preceding body, including equal boundaries.
+- `BULLISH_HARAMI` / `BEARISH_HARAMI`: opposite-colored bodies with the latest body strictly inside
+  the preceding body.
+
+These are geometric rules; trend context, reversal confirmation, and candle completeness are not
+validated. More than one pattern can match. A zero-range candle is unclassifiable, not a doji.
+Two-candle patterns require timestamps exactly one minute apart for `1m`, or adjacent calendar
+dates in `Asia/Kolkata` for `1d`. Without a trading calendar this deliberately skips daily pairs
+across weekends and holidays, and reports `DEGRADED` when the prior candle is missing or not adjacent.
+An empty broker refresh also produces `DEGRADED`. The same completion rules as the indicator engine
+apply; `SUCCESS` means evaluation completed, not that data is fresh or suitable for trading.
+
+The other candle-based research engines report evidence using completed candles only:
+
+- `volume` compares the latest candle with the average of the preceding 20. A zero in this window
+  is treated as potentially unavailable data and returns `VOLUME_UNAVAILABLE`; this can happen for
+  indices. Its ratio does not account for intraday seasonality.
+- `trend` compares SMA(5) and SMA(20) using 20 candles, without claiming trend strength.
+- `market-structure` compares the high and low of two consecutive *groups of observations* of
+  10 candles; this is a range comparison, not swing-point or break-of-structure detection.
+- `support-resistance` reports the preceding 20-candle low/high as candidate levels and compares
+  the latest close against them. They are not validated support or resistance.
+- `liquidity` requests an Angel One `FULL` quote for the configured stock on each analysis request,
+  returning bid/ask levels, quantities, best spread, and exchange feed time in `evidence`. It uses
+  the broker feed time interpreted in `Asia/Kolkata`; over 60 seconds old, future, or missing/invalid
+  timestamps yield `DEGRADED`. Empty or missing depth yields `ORDER_BOOK_UNAVAILABLE`. A failed quote
+  or malformed quote is reported as an engine failure without preventing other engines from running.
+  `NIFTY` and `BANKNIFTY` return `INDEX_DEPTH_UNSUPPORTED`; no futures or options proxy is chosen.
+  A quote is a transient snapshot, not a guarantee of liquidity or execution.
+
+To try stock depth, restart the application and send the same analysis request with
+`{"instrument":"SBIN","timeframe":"1m"}`. Look for `engineName: "liquidity"` in `results`.
+Stock tokens in the configured universe should be verified before relying on them. Broker market
+hours, entitlement, rate limits, and data availability may affect the response.
+
+The first four components require 20 or 21 candles, mark an empty refresh as degraded, and do not
+verify candle freshness, missing sessions or gaps. Groups can span sessions, weekends, or missing
+candles. `SUCCESS` means only that the calculation completed; coverage percentage changes as engines
+are added and is not a measure of trading readiness.
+
 Other useful endpoints: `GET /api/v1/health`, `GET /api/v1/instruments`, and the existing
 `GET /api/market/websocket/status`. The instrument list is configured data, not a guarantee of
 subscription or current index membership.
@@ -77,12 +135,13 @@ are hypotheses to validate, not guarantees.
 - The existing application, H2 database, and Angel One integration are being evolved rather than replaced.
 - `POST /api/v1/analysis/analyze` prepares the selected candle timeframe, persists candles, attempts the
   configured live feed where supported, and invokes registered engines.
-- Only the market-data-quality engine is wired into the workflow; it checks latest tick freshness.
-  Existing indicator, prediction, and scalping services are not yet integrated as workflow engines.
+- Eight components are wired into the workflow: the three original engines, four basic candle research
+  engines, and a liquidity component using stock FULL quote depth. Index depth is not supported.
+  Existing option indicator, prediction, and scalping services remain separate.
 - The candle fetch tracks requested ranges and refreshes a recent overlap, but does not detect internal
   gaps, prove completeness, or account for corporate actions. The tick time is app receipt time.
-- Historical fetching and workflow behavior have been tested with a mocked broker; a successful
-  end-to-end live broker request has not yet been confirmed.
+- Historical fetching has also succeeded against the user's live broker account; fresh live ticks
+  during market hours still need verification.
 - Malformed JSON currently reaches the generic error handler and returns 500 instead of 400. Automatic
   login requires configured broker credentials, including the TOTP setup secret.
 - The configured instrument list and live subscription coverage require verification; the existing
@@ -96,9 +155,9 @@ are hypotheses to validate, not guarantees.
 2. **Strengthen market data quality:** add trading-session and holiday awareness, exchange timestamps,
    missing and duplicate candle detection, freshness, and corporate-action handling. Establish explicit
    coverage and failure rules before relying on data for analysis.
-3. **Build core engine blocks:** independently test and integrate indicator, volume, candle, trend,
-   market structure, support/resistance, and liquidity engines. Reuse existing logic only after checking
-   its assumptions and data requirements; do not silently treat missing evidence as neutral.
+3. **Build core engine blocks:** expand and validate the initial indicator, volume, candle, trend,
+   market structure, support/resistance and stock order-book snapshots; do not silently treat missing
+   evidence as neutral. Live FULL quote depth with the user's account remains to be verified.
 4. **Add market context and aggregation:** implement news/events, breadth, sector rotation, regime, and
    feature-engineering blocks as appropriate. Record evidence, source, freshness, coverage, dependencies,
    conflicts, and errors; avoid counting correlated signals as independent votes.
