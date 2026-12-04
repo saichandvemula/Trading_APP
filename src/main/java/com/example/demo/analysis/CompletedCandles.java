@@ -1,6 +1,7 @@
 package com.example.demo.analysis;
 
 import com.example.demo.marketdata.CandleObservation;
+import com.example.demo.marketdata.CandleTimeframe;
 import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
@@ -12,14 +13,13 @@ public final class CompletedCandles {
     }
 
     public static List<CandleObservation> from(AnalysisContext context) {
+        CandleTimeframe timeframe = CandleTimeframe.parse(context.timeframe());
         return context.candles().stream()
                 .sorted(Comparator.comparing(CandleObservation::time))
-                .filter(candle -> switch (context.timeframe()) {
-                    case "1m" -> !candle.time().plusSeconds(60).isAfter(context.requestedAt());
-                    case "1d" -> candle.time().atZone(MARKET_ZONE).toLocalDate()
-                            .isBefore(context.requestedAt().atZone(MARKET_ZONE).toLocalDate());
-                    default -> throw new IllegalArgumentException("Unsupported candle timeframe: " + context.timeframe());
-                })
+                .filter(candle -> timeframe == CandleTimeframe.ONE_DAY
+                        ? candle.time().atZone(MARKET_ZONE).toLocalDate()
+                                .isBefore(context.requestedAt().atZone(MARKET_ZONE).toLocalDate())
+                        : !candle.time().plusSeconds(timeframe.minutes() * 60L).isAfter(context.requestedAt()))
                 .toList();
     }
 }

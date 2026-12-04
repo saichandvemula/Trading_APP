@@ -41,7 +41,7 @@ public class CandleIndicatorEngine implements AnalysisEngine {
         if (completed.size() < LONG_PERIOD) {
             return result(context, "INSUFFICIENT_DATA", AnalysisResult.Status.DEGRADED, List.of(
                     "At least 50 completed candles are required; found " + completed.size(),
-                    "Current daily candle and incomplete minute candles are excluded"));
+                    "Current daily candle and incomplete intraday candles are excluded"));
         }
 
         CandleObservation latest = completed.get(completed.size() - 1);

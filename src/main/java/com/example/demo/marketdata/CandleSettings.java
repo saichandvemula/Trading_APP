@@ -9,6 +9,7 @@ import org.springframework.validation.annotation.Validated;
 public record CandleSettings(
         @Positive int oneMinuteLookbackDays,
         @Positive int oneDayLookbackDays,
+        @Positive int intradayLookbackDays,
         @Positive int refreshOverlapDays
 ) {
 }

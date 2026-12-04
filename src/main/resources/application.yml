@@ -136,4 +136,5 @@ trading:
   candles:
     one-minute-lookback-days: ${CANDLE_ONE_MINUTE_LOOKBACK_DAYS:5}
     one-day-lookback-days: ${CANDLE_ONE_DAY_LOOKBACK_DAYS:60}
+    intraday-lookback-days: ${CANDLE_INTRADAY_LOOKBACK_DAYS:30}
     refresh-overlap-days: ${CANDLE_REFRESH_OVERLAP_DAYS:1}

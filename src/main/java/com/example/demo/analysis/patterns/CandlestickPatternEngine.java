@@ -5,6 +5,7 @@ import com.example.demo.analysis.AnalysisEngine;
 import com.example.demo.analysis.AnalysisResult;
 import com.example.demo.analysis.CompletedCandles;
 import com.example.demo.marketdata.CandleObservation;
+import com.example.demo.marketdata.CandleTimeframe;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -111,12 +112,14 @@ public class CandlestickPatternEngine implements AnalysisEngine {
     }
 
     private boolean consecutive(CandleObservation previous, CandleObservation latest, String timeframe) {
-        return switch (timeframe) {
-            case "1m" -> Duration.between(previous.time(), latest.time()).equals(Duration.ofMinutes(1));
-            case "1d" -> previous.time().atZone(MARKET_ZONE).toLocalDate().plusDays(1)
+        CandleTimeframe selected = CandleTimeframe.parse(timeframe);
+        if (selected == CandleTimeframe.ONE_DAY) {
+            return previous.time().atZone(MARKET_ZONE).toLocalDate().plusDays(1)
                     .equals(latest.time().atZone(MARKET_ZONE).toLocalDate());
-            default -> throw new IllegalArgumentException("Unsupported candle timeframe: " + timeframe);
-        };
+        }
+        return previous.time().atZone(MARKET_ZONE).toLocalDate()
+                .equals(latest.time().atZone(MARKET_ZONE).toLocalDate())
+                && Duration.between(previous.time(), latest.time()).equals(Duration.ofMinutes(selected.minutes()));
     }
 
     private void validate(CandleObservation candle) {

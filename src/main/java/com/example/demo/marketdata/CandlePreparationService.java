@@ -9,6 +9,7 @@ import com.example.demo.service.SmartApiClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.DateTimeException;
@@ -17,6 +18,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.HashSet;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -52,6 +55,10 @@ public class CandlePreparationService {
         Instant through = Instant.now().truncatedTo(ChronoUnit.MINUTES);
         Instant from = through.atZone(MARKET_ZONE).toLocalDate().minusDays(days)
                 .atStartOfDay(MARKET_ZONE).toInstant();
+        if (Duration.between(from, through).compareTo(Duration.ofDays(timeframe.maxDaysPerRequest())) > 0) {
+            throw new IllegalArgumentException("Configured lookback exceeds Angel One's "
+                    + timeframe.maxDaysPerRequest() + "-day per-request limit for " + timeframe.label());
+        }
         AuthSessionEntity session;
         try {
             session = auth.requireSession();
@@ -130,6 +137,7 @@ public class CandlePreparationService {
             throw new SmartApiException("SmartAPI historical response did not include a data array");
         }
         List<CandleObservation> result = new ArrayList<>();
+        Set<Instant> seenTimes = new HashSet<>();
         for (JsonNode row : data) {
             try {
                 if (!row.isArray() || row.size() < 6 || !row.path(0).isTextual()
@@ -146,6 +154,11 @@ public class CandlePreparationService {
                         || high.compareTo(low) < 0 || open.compareTo(low) < 0 || open.compareTo(high) > 0
                         || close.compareTo(low) < 0 || close.compareTo(high) > 0) {
                     throw new IllegalArgumentException("Invalid candle range or values");
+                }
+                if (!seenTimes.add(time)) {
+                    log.warn("Duplicate historical candle timestamp: exchange={}, symbolToken={}, interval={}, time={}",
+                            instrument.exchange(), instrument.token(), timeframe.brokerInterval(), time);
+                    throw new SmartApiException("SmartAPI returned duplicate historical candle timestamps");
                 }
                 result.add(new CandleObservation(time, open, high, low, close, volume));
             } catch (IllegalArgumentException | DateTimeException exception) {

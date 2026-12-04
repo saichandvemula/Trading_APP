@@ -29,6 +29,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -115,7 +117,20 @@ class CandleWorkflowIntegrationTest {
         analyze("NIFTY", "1m")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candleData.storedCandles").value(50))
-                .andExpect(jsonPath("$.totalEngines").value(8))
+                .andExpect(jsonPath("$.totalEngines").value(11))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'momentum')].signal").value("PRICE_INCREASED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'momentum')].status").value("DEGRADED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'momentum')].evidence",
+                        org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem(
+                                "Rate of change over 10 observed candle intervals: 25.0000%"))))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'rsi')].signal").value("INDICATOR_AVAILABLE"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'rsi')].status").value("DEGRADED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'rsi')].evidence",
+                        org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem("RSI(14), Wilder smoothing: 100.0000"))))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'historical-candle-quality')].signal")
+                        .value("NOT_VERIFIED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'historical-candle-quality')].status")
+                        .value("DEGRADED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'volume')].status").value("DEGRADED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'trend')].status").value("SUCCESS"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'market-structure')].status").value("SUCCESS"))
@@ -189,6 +204,28 @@ class CandleWorkflowIntegrationTest {
                 org.mockito.ArgumentMatchers.eq("ONE_DAY"), anyString(), anyString());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "3m,THREE_MINUTE", "5m,FIVE_MINUTE", "10m,TEN_MINUTE",
+            "15m,FIFTEEN_MINUTE", "30m,THIRTY_MINUTE", "1h,ONE_HOUR"
+    })
+    void newTimeframesUseCorrectBrokerInterval(String timeframe, String brokerInterval) throws Exception {
+        ObjectNode historical = response("101");
+        ((ArrayNode) historical.path("data").get(0)).set(0, mapper.getNodeFactory().textNode(
+                Instant.now().truncatedTo(ChronoUnit.MINUTES).minus(2, ChronoUnit.HOURS)
+                        .atZone(ZoneId.of("Asia/Kolkata")).toOffsetDateTime().toString()));
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(historical);
+        analyze("NIFTY", timeframe).andExpect(status().isOk())
+                .andExpect(jsonPath("$.timeframe").value(timeframe))
+                .andExpect(jsonPath("$.candleData.lookbackCalendarDays").value(30))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'historical-candle-quality')].signal")
+                        .value("NOT_VERIFIED"));
+        verify(client).candleData(anyString(), org.mockito.ArgumentMatchers.eq("NSE"),
+                org.mockito.ArgumentMatchers.eq("99926000"), org.mockito.ArgumentMatchers.eq(brokerInterval),
+                anyString(), anyString());
+    }
+
     @Test
     void malformedBrokerResponseDoesNotStoreDataOrCoverage() throws Exception {
         ObjectNode invalid = mapper.createObjectNode();
@@ -197,6 +234,19 @@ class CandleWorkflowIntegrationTest {
                 .thenReturn(invalid);
 
         analyze("NIFTY", "1m").andExpect(status().isBadGateway());
+        assertEquals(0, candles.count());
+        assertEquals(0, coverage.count());
+    }
+
+    @Test
+    void duplicateBrokerTimestampsRejectEntireFetchWithoutSaving() throws Exception {
+        ObjectNode invalid = response("101");
+        ArrayNode data = (ArrayNode) invalid.path("data");
+        data.add(data.get(0).deepCopy());
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(invalid);
+        analyze("NIFTY", "1m").andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.message").value("SmartAPI returned duplicate historical candle timestamps"));
         assertEquals(0, candles.count());
         assertEquals(0, coverage.count());
     }
@@ -301,7 +351,7 @@ class CandleWorkflowIntegrationTest {
 
     @Test
     void unsupportedTimeframeIsRejectedBeforeBrokerCall() throws Exception {
-        analyze("NIFTY", "5m").andExpect(status().isBadRequest());
+        analyze("NIFTY", "2m").andExpect(status().isBadRequest());
         org.mockito.Mockito.verifyNoInteractions(client);
     }
 

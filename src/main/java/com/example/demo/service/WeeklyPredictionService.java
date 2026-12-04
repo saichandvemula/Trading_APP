@@ -343,34 +343,9 @@ public class WeeklyPredictionService {
         if (candles.size() <= period) {
             throw new SmartApiException("Not enough candles to calculate RSI" + period);
         }
-        BigDecimal gain = BigDecimal.ZERO;
-        BigDecimal loss = BigDecimal.ZERO;
-        for (int i = 1; i <= period; i++) {
-            BigDecimal change = candles.get(i).close().subtract(candles.get(i - 1).close());
-            if (change.compareTo(BigDecimal.ZERO) > 0) {
-                gain = gain.add(change);
-            } else {
-                loss = loss.add(change.abs());
-            }
-        }
-        BigDecimal averageGain = gain.divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-        BigDecimal averageLoss = loss.divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-        for (int i = period + 1; i < candles.size(); i++) {
-            BigDecimal change = candles.get(i).close().subtract(candles.get(i - 1).close());
-            BigDecimal currentGain = change.compareTo(BigDecimal.ZERO) > 0 ? change : BigDecimal.ZERO;
-            BigDecimal currentLoss = change.compareTo(BigDecimal.ZERO) < 0 ? change.abs() : BigDecimal.ZERO;
-            averageGain = averageGain.multiply(BigDecimal.valueOf(period - 1L)).add(currentGain)
-                    .divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-            averageLoss = averageLoss.multiply(BigDecimal.valueOf(period - 1L)).add(currentLoss)
-                    .divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-        }
-        if (averageLoss.compareTo(BigDecimal.ZERO) == 0) {
-            return BigDecimal.valueOf(100);
-        }
-        BigDecimal relativeStrength = averageGain.divide(averageLoss, 8, RoundingMode.HALF_UP);
-        return BigDecimal.valueOf(100).subtract(
-                BigDecimal.valueOf(100).divide(BigDecimal.ONE.add(relativeStrength), 8, RoundingMode.HALF_UP)
-        );
+        return com.example.demo.analysis.indicator.WilderRsi.calculate(
+                candles.stream().map(HistoricalCandleDto::close).toList(), period)
+                .orElse(BigDecimal.valueOf(100));
     }
 
     private MacdValues macd(List<HistoricalCandleDto> candles) {

@@ -108,6 +108,20 @@ class CandlestickPatternEngineTest {
         assertFalse(patterns(result).contains("BULLISH_ENGULFING"));
     }
 
+    @Test
+    void fifteenMinutePatternRequiresFullDurationAndAdjacentCandles() {
+        List<CandleObservation> candles = List.of(candle(0, "110", "111", "99", "100"),
+                candle(15, "99", "112", "98", "111"));
+        AnalysisResult incomplete = engine.analyze(new AnalysisContext(
+                "NIFTY", "15m", START.plusSeconds(29 * 60L), candles, "AVAILABLE"));
+        assertEquals(AnalysisResult.Status.DEGRADED, incomplete.status());
+        assertFalse(patterns(incomplete).contains("BULLISH_ENGULFING"));
+        AnalysisResult complete = engine.analyze(new AnalysisContext(
+                "NIFTY", "15m", START.plusSeconds(30 * 60L), candles, "AVAILABLE"));
+        assertEquals(AnalysisResult.Status.SUCCESS, complete.status());
+        assertTrue(patterns(complete).contains("BULLISH_ENGULFING"));
+    }
+
     private AnalysisResult analyze(List<CandleObservation> candles, long elapsedSeconds, String status) {
         return engine.analyze(new AnalysisContext("NIFTY", "1m", START.plusSeconds(elapsedSeconds), candles, status));
     }
