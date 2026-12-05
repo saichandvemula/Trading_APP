@@ -28,7 +28,7 @@ class CoreEnginesTest {
         candles.set(21, candle(21, 100, 900));
         Collections.reverse(candles);
         AnalysisResult result = volume.analyze(context(candles, 21 * 60L + 30, "AVAILABLE"));
-        assertEquals(AnalysisResult.Status.SUCCESS, result.status());
+        assertEquals(AnalysisResult.Status.DEGRADED, result.status());
         assertTrue(result.evidence().contains("Prior 20-candle average volume: 100.0000"));
         assertTrue(result.evidence().contains("Latest/prior average volume ratio: 2.0000"));
     }

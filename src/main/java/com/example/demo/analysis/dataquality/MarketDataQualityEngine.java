@@ -56,8 +56,15 @@ public class MarketDataQualityEngine implements AnalysisEngine {
         }
 
         MarketTickEntity tick = latest.get();
-        long ageSeconds = Duration.between(tick.getTickTime(), analyzedAt).getSeconds();
-        Instant validUntil = tick.getTickTime().plusSeconds(properties.staleAfterSeconds());
+        Instant exchangeTime = tick.getExchangeTime();
+        if (exchangeTime == null) {
+            return result(context, instrument, analyzedAt, "EXCHANGE_TIME_UNAVAILABLE", 0,
+                    List.of("Exchange timestamp is unavailable; receipt time cannot establish feed freshness",
+                            "Last tick receipt time: " + tick.getTickTime()),
+                    null, AnalysisResult.Status.DEGRADED);
+        }
+        long ageSeconds = Duration.between(exchangeTime, analyzedAt).getSeconds();
+        Instant validUntil = exchangeTime.plusSeconds(properties.staleAfterSeconds());
         if (ageSeconds < 0 || ageSeconds > properties.staleAfterSeconds()) {
             return result(
                     context,
@@ -66,8 +73,9 @@ public class MarketDataQualityEngine implements AnalysisEngine {
                     "STALE",
                     0,
                     List.of(
-                            "Latest live tick is " + Math.max(ageSeconds, 0) + " seconds old",
-                            "Last tick timestamp: " + tick.getTickTime()
+                            "Exchange timestamp age in seconds: " + ageSeconds,
+                            "Last exchange timestamp: " + exchangeTime,
+                            "Last tick receipt time: " + tick.getTickTime()
                     ),
                     validUntil,
                     AnalysisResult.Status.DEGRADED
@@ -82,7 +90,9 @@ public class MarketDataQualityEngine implements AnalysisEngine {
                 100,
                 List.of(
                         "Latest live tick is " + ageSeconds + " seconds old",
-                        "Last tick timestamp: " + tick.getTickTime(),
+                        "Last exchange timestamp: " + exchangeTime,
+                        "Last tick receipt time: " + tick.getTickTime(),
+                        "A fresh exchange message does not guarantee a recent trade",
                         "Last traded price: " + tick.getLastTradedPrice()
                 ),
                 validUntil,

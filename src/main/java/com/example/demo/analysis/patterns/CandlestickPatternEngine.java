@@ -64,9 +64,8 @@ public class CandlestickPatternEngine implements AnalysisEngine {
         }
         evidence.add("Candle gaps, market trend and historical corrections have not been verified");
         evidence.add("Patterns describe candle shapes, not predictions or trading recommendations");
-        AnalysisResult.Status status = pairAvailable && "AVAILABLE".equals(context.candleDataStatus())
-                ? AnalysisResult.Status.SUCCESS : AnalysisResult.Status.DEGRADED;
-        return result(context, patterns.isEmpty() ? "NO_PATTERN" : "PATTERNS_DETECTED", status, evidence);
+        return result(context, patterns.isEmpty() ? "NO_PATTERN" : "PATTERNS_DETECTED",
+                AnalysisResult.Status.DEGRADED, evidence);
     }
 
     private void detectSingle(CandleObservation candle, List<CandlestickPattern> patterns) {

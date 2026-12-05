@@ -30,7 +30,7 @@ public class MarketStructureEngine extends CandleResearchEngine {
         int lowComparison = newLow.compareTo(oldLow);
         String signal = highComparison > 0 && lowComparison > 0 ? "HIGHER_RANGE"
                 : highComparison < 0 && lowComparison < 0 ? "LOWER_RANGE" : "MIXED_RANGE";
-        return result(context, signal, true, List.of(
+        return result(context, signal, List.of(
                 "Latest completed candle: " + candles.get(19).time(),
                 "Earlier 10-candle high/low: " + oldHigh.toPlainString() + " / " + oldLow.toPlainString(),
                 "Recent 10-candle high/low: " + newHigh.toPlainString() + " / " + newLow.toPlainString(),

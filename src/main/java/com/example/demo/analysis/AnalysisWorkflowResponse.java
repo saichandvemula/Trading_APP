@@ -13,8 +13,10 @@ public record AnalysisWorkflowResponse(
         LiveFeedPreparation liveFeed,
         int totalEngines,
         int successfulEngines,
+        int degradedEngines,
         int failedEngines,
         int coveragePercent,
+        String coverageMeaning,
         List<AnalysisResult> results
 ) {
 }

@@ -73,14 +73,19 @@ public class CandlePreparationService {
         Instant coveredFrom = from;
         Instant coveredThrough = through;
         boolean refreshEmpty;
+        int outOfRange = 0;
         if (existing.isEmpty()) {
-            fetched.addAll(fetch(session, instrument, timeframe, from, through));
+            FetchResult initial = fetch(session, instrument, timeframe, from, through);
+            fetched.addAll(initial.candles());
+            outOfRange += initial.outOfRange();
             refreshEmpty = fetched.isEmpty();
         } else {
             CandleFetchCoverage range = existing.get();
             if (from.isBefore(range.getFetchedFrom())) {
                 Instant prefixEnd = range.getFetchedFrom().isBefore(through) ? range.getFetchedFrom() : through;
-                List<CandleObservation> prefix = fetch(session, instrument, timeframe, from, prefixEnd);
+                FetchResult prefixResult = fetch(session, instrument, timeframe, from, prefixEnd);
+                List<CandleObservation> prefix = prefixResult.candles();
+                outOfRange += prefixResult.outOfRange();
                 fetched.addAll(prefix);
                 if (prefix.isEmpty()) {
                     coveredFrom = range.getFetchedFrom();
@@ -91,7 +96,9 @@ public class CandlePreparationService {
             if (refreshFrom.isAfter(through)) {
                 refreshFrom = from;
             }
-            List<CandleObservation> refresh = fetch(session, instrument, timeframe, refreshFrom, through);
+            FetchResult refreshResult = fetch(session, instrument, timeframe, refreshFrom, through);
+            List<CandleObservation> refresh = refreshResult.candles();
+            outOfRange += refreshResult.outOfRange();
             refreshEmpty = refresh.isEmpty();
             if (refreshEmpty) {
                 coveredThrough = range.getFetchedThrough();
@@ -103,16 +110,19 @@ public class CandlePreparationService {
         String status = stored.isEmpty() ? "NO_DATA" : refreshEmpty ? "REFRESH_EMPTY" : "AVAILABLE";
         String message = switch (status) {
             case "NO_DATA" -> "No candles available for the requested period; check broker data availability.";
-            case "REFRESH_EMPTY" -> "Broker returned no new candles; stored candles may be stale.";
+            case "REFRESH_EMPTY" -> "Broker returned no in-range candles for the refresh; stored candles may be stale.";
             default -> "Missing or incorrect candles within fetched ranges have not been verified.";
         };
+        if (outOfRange > 0) {
+            message += " Excluded " + outOfRange + " broker candles outside their requested fetch ranges.";
+        }
         CandlePreparation summary = new CandlePreparation(
                 "ANGEL_ONE_HISTORICAL", instrument.exchange(), instrument.token(), timeframe.label(),
                 days, from, through, stored.size(), fetched.size(), status, message);
         return new PreparedCandles(summary, stored);
     }
 
-    private List<CandleObservation> fetch(
+    private FetchResult fetch(
             AuthSessionEntity session, InstrumentResolver.Instrument instrument, CandleTimeframe timeframe,
             Instant from, Instant through
     ) {
@@ -138,6 +148,7 @@ public class CandlePreparationService {
         }
         List<CandleObservation> result = new ArrayList<>();
         Set<Instant> seenTimes = new HashSet<>();
+        int outOfRange = 0;
         for (JsonNode row : data) {
             try {
                 if (!row.isArray() || row.size() < 6 || !row.path(0).isTextual()
@@ -150,7 +161,7 @@ public class CandlePreparationService {
                 BigDecimal low = new BigDecimal(row.get(3).asText());
                 BigDecimal close = new BigDecimal(row.get(4).asText());
                 long volume = row.get(5).longValue();
-                if (time.isBefore(from) || time.isAfter(through) || low.signum() < 0 || volume < 0
+                if (low.signum() < 0 || volume < 0
                         || high.compareTo(low) < 0 || open.compareTo(low) < 0 || open.compareTo(high) > 0
                         || close.compareTo(low) < 0 || close.compareTo(high) > 0) {
                     throw new IllegalArgumentException("Invalid candle range or values");
@@ -160,12 +171,21 @@ public class CandlePreparationService {
                             instrument.exchange(), instrument.token(), timeframe.brokerInterval(), time);
                     throw new SmartApiException("SmartAPI returned duplicate historical candle timestamps");
                 }
+                if (time.isBefore(from) || time.isAfter(through)) {
+                    outOfRange++;
+                    continue;
+                }
                 result.add(new CandleObservation(time, open, high, low, close, volume));
             } catch (IllegalArgumentException | DateTimeException exception) {
                 throw new SmartApiException("SmartAPI returned an invalid historical candle", exception);
             }
         }
-        return result;
+        if (outOfRange > 0) {
+            log.warn("Excluded historical candles outside requested range: exchange={}, symbolToken={}, interval={}, "
+                            + "from={}, through={}, count={}",
+                    instrument.exchange(), instrument.token(), timeframe.brokerInterval(), from, through, outOfRange);
+        }
+        return new FetchResult(result, outOfRange);
     }
 
     private String describeDataShape(JsonNode data) {
@@ -192,5 +212,8 @@ public class CandlePreparationService {
         public PreparedCandles {
             candles = List.copyOf(candles);
         }
+    }
+
+    private record FetchResult(List<CandleObservation> candles, int outOfRange) {
     }
 }

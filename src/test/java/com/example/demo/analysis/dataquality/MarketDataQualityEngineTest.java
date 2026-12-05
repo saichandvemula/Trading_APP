@@ -71,6 +71,21 @@ class MarketDataQualityEngineTest {
         assertEquals(AnalysisResult.Status.DEGRADED, result.status());
     }
 
+    @Test
+    void distinguishesReceiptTimeFromStaleOrMissingExchangeTimestamp() {
+        MarketTickEntity tick = tickAt(Instant.now().minusSeconds(1));
+        tick.setExchangeTime(Instant.now().minusSeconds(120));
+        when(marketTickRepository.findTopByStockNameOrderByTickTimeDesc("NIFTY"))
+                .thenReturn(Optional.of(tick));
+        assertEquals("STALE", engine.analyze(context("nifty")).signal());
+        tick.setExchangeTime(null);
+        AnalysisResult missing = engine.analyze(context("nifty"));
+        assertEquals("EXCHANGE_TIME_UNAVAILABLE", missing.signal());
+        assertEquals(AnalysisResult.Status.DEGRADED, missing.status());
+        tick.setExchangeTime(Instant.now().plusSeconds(120));
+        assertEquals("STALE", engine.analyze(context("nifty")).signal());
+    }
+
     private AnalysisContext context(String instrument) {
         return new AnalysisContext(instrument, "1m", Instant.now());
     }
@@ -80,6 +95,7 @@ class MarketDataQualityEngineTest {
         tick.setStockName("NIFTY");
         tick.setLastTradedPrice(new BigDecimal("25000.00"));
         tick.setTickTime(tickTime);
+        tick.setExchangeTime(tickTime);
         return tick;
     }
 }

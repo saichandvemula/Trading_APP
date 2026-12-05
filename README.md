@@ -1,7 +1,7 @@
 # Trading research platform
 
 The application is a Java/Spring Boot modular monolith using H2 and the existing Angel One integration.
-The analysis workflow includes separate live-tick and historical-candle quality, SMA and RSI indicators,
+The analysis workflow includes separate live-tick and historical-candle quality, SMA, EMA, MACD and RSI indicators,
 candlestick-pattern, volume, momentum, trend, market-structure, support/resistance, and liquidity components. None is a forecast or
 a trading recommendation. Live order placement is not part of this workflow.
 
@@ -42,17 +42,27 @@ On later calls it fetches earlier requested ranges if needed and refreshes the r
 the current minute. Data is keyed by exchange, token, timeframe and candle time to avoid duplicates.
 Stored candles are not automatically deleted.
 
+If the broker returns a valid candle outside an individual requested fetch range, the app excludes it,
+logs the count and reports the count in `candleData.message`. `brokerCandles` counts accepted in-range
+candles, not all rows returned by the broker. A refresh with no in-range candles is `REFRESH_EMPTY`
+when stored data exists and does not advance fetch coverage; retained data can be stale. Malformed
+candles and duplicate timestamps still fail the fetch.
+
 The response includes `candleData` with the requested interval, fetched and stored counts, and
 `AVAILABLE`, `NO_DATA`, or `REFRESH_EMPTY`. Fetch errors fail the request instead of silently using
 cached candles. A successful fetch does **not** prove that every trading-session candle is present:
-internal gaps, corporate actions, calendar completeness, and corrections older than the refresh overlap
-are not yet checked. No candle-based prediction engine is connected yet.
+corporate actions, calendar completeness, and corrections older than the refresh overlap are not yet
+checked. The quality engine only inspects gaps between observed intraday candles. No candle-based
+prediction engine is connected yet.
 
-The `historical-candle-quality` engine reports potential missing one-minute intervals between observed
-completed candles on the same Kolkata calendar date. Gaps are not necessarily errors: trading halts
-and special sessions are not checked. It does not check session edges, entirely missing sessions,
-freshness or corrections; gaps for other timeframes are not checked. It therefore remains `DEGRADED` even
-when no gaps are observed. Duplicate timestamps in a single broker response are rejected before
+The `historical-candle-quality` engine checks same-date spacing between observed completed candles for
+all intraday timeframes. Exact multiples of the timeframe greater than one interval are reported as
+`POTENTIAL_GAPS`; non-multiple spacing is reported separately as irregular and excluded from the missing
+interval count. When only irregular spacing is observed, the signal is `IRREGULAR_SPACING`; calendar
+anomalies without a spacing anomaly produce `SESSION_ANOMALY`. Gaps and
+irregular spacing are not necessarily errors: trading halts and special sessions are not checked.
+The engine does not check session edges, entirely missing sessions, daily gaps, freshness or corrections;
+it remains `DEGRADED` even when no gaps are observed. Duplicate timestamps in a single broker response are rejected before
 persistence; a later refresh may still update a previously stored candle at the same timestamp.
 
 For NIFTY and BANKNIFTY, if their WebSocket tokens are configured and the feed is enabled, the workflow
@@ -61,20 +71,51 @@ is connected, still connecting, disabled, failed, or not configured. A connectio
 a tick has arrived. Other instruments can use configured historical tokens, but the current live-tick
 mapping is limited to these two indices.
 
-The market-data-quality engine checks the latest **stored WebSocket tick** and returns `FRESH`, `STALE`,
-or `NO_DATA`. Its timestamp is the app's receipt time, not an exchange timestamp. The 60-second default
-freshness limit is configured under `trading.data-quality`. `confidence` and `coveragePercent` are
-implementation indicators, not calibrated prediction probabilities.
+The market-data-quality engine checks the latest **received WebSocket tick** and returns `FRESH`, `STALE`,
+`EXCHANGE_TIME_UNAVAILABLE`, or `NO_DATA`. Binary messages use Angel One's exchange timestamp for the
+60-second freshness check; receipt time is stored separately. Older stored ticks and text messages
+without a verified exchange timestamp are `EXCHANGE_TIME_UNAVAILABLE`. A recent exchange message does
+not prove a recent trade. The threshold is configured under `trading.data-quality`. `confidence` is
+not a calibrated prediction probability.
+
+The response preserves `coveragePercent` for compatibility: it is only the percentage of engines
+reporting `SUCCESS`. `successfulEngines`, `degradedEngines`, `failedEngines` and `coverageMeaning`
+make that distinction explicit; a degraded engine can still calculate a value. None of these fields
+measures prediction accuracy, complete data, or trading readiness.
+
+The optional manually maintained `trading.calendar` lists each date as a session or closure. It is
+empty by default: no holidays are assumed. Add verified dates and a source from official
+[NSE holiday notices](https://www.nseindia.com/resources/exchange-communication-holidays) and
+special-session notices. For example, the following dates and hours are **illustrative only**, not
+actual NSE notices:
+
+```yaml
+trading:
+  calendar:
+    source: "NSE notice references, verified by operator"
+    sessions:
+      "2026-12-01": { closed: false, open: "09:15", close: "15:30" }
+      "2026-12-02": { closed: true }
+```
+
+Provide every date from the first observed candle through the analysis date, including weekends,
+holidays and special sessions. Missing dates make the freshness assessment unavailable. With complete
+configuration, the quality engine compares the latest candle with the expected nominally completed
+start and reports potentially missing whole sessions and candles outside configured sessions. This
+does not validate the entered calendar, halts, candle accuracy or broker timestamp conventions; daily
+candles remain excluded on the current market date, and shortened final intraday bars remain subject
+to the existing nominal-duration completion rule. Only one continuous session per date is supported;
+split sessions must not be represented as a continuous session. No calendar entries have been verified
+or supplied.
 
 The `candle-indicators` engine computes 20- and 50-candle simple moving averages of closing prices
 from the most recent 50 completed candles, reporting the values in `evidence`. Minute candles are
 complete after their full nominal duration; the current market-date daily candle is conservatively excluded even after
 the close. Shortened session-ending candles may therefore be included later than their actual close.
 The engine returns `INSUFFICIENT_DATA` and `DEGRADED` when fewer than 50 completed candles
-are available, and marks calculations `DEGRADED` when the broker refresh was empty. Default daily
+are available, and marks calculations `DEGRADED` even when available. Default daily
 lookback of 60 calendar days may not provide 50 trading-day candles. Missing sessions and older data
-corrections are not verified; `SUCCESS` means the calculation completed, not that data is complete,
-fresh, or suitable for a trade. No validity window or forecast confidence is asserted.
+corrections are not verified. No validity window or forecast confidence is asserted.
 
 The separate `rsi` engine calculates RSI(14) using Wilder smoothing of completed closing prices.
 It seeds with the first 14 price changes and smooths across all remaining candles in the requested
@@ -84,6 +125,37 @@ than inventing a value. The result remains `DEGRADED` even when available becaus
 gaps are not verified; it is descriptive, not an overbought/oversold trade recommendation. See
 [Zerodha Varsity: Indicators (Part 1)](https://zerodha.com/varsity/chapter/indicators-part-1/)
 for educational context; the seed and flat-price handling above are this application's choices.
+
+The `ema` engine reports EMA(20) of completed closing prices. It seeds with the simple average of
+the first 20 completed closes in the requested lookback, then updates using multiplier `2 / 21` and
+rounds the final value to four decimals. At least 20 completed candles are required; changing the
+lookback can change the seed and result. The engine is `DEGRADED` because freshness and gaps are not
+verified. It is descriptive, not a forecast or trade recommendation. See
+[Zerodha Varsity: Moving Averages](https://zerodha.com/varsity/chapter/moving-averages/) for
+educational context; the seed and precision are implementation choices.
+
+An RSI reference fixture compares a published Wilder-style example against the implementation at
+four decimal places; see [Alpharithms' calculation](https://www.alpharithms.com/relative-strength-index-rsi-in-python-470209/).
+EMA and MACD have deterministic calculation fixtures, but have not yet been compared against an
+independent charting platform with matching lookback and seed settings.
+
+The `macd` engine reports the difference between EMA(12) and EMA(26), a nine-period EMA signal
+line, and their difference as a histogram. Each EMA is seeded with the simple average of its first
+period of values, using completed closes and then MACD values for the signal line. At least 34
+completed candles are required. The selected lookback can change the seed and resulting values;
+the results are rounded to four decimals and remain `DEGRADED` because freshness and gaps are not
+verified. These values are descriptive, not forecasts or trading recommendations. See
+[Zerodha Varsity: Indicators (Part 2)](https://zerodha.com/varsity/chapter/indicators-part-2/)
+for educational context; the seeding and precision are implementation choices.
+
+The `ema-crossover` research engine compares SMA-seeded EMA(20) and EMA(50) on the latest two
+completed candles, using unrounded values. It reports `CROSS_UP`, `CROSS_DOWN`, or `NO_CROSS`;
+equality on the earlier candle can precede a cross. It requires 51 completed candles and stays
+`DEGRADED` because gaps and session continuity are not verified. This is a hypothetical index-point
+baseline, not a trade, fill, backtest, or monetary P&L. Its values depend on lookback and EMA seed.
+It reports `PAIR_NOT_VERIFIED` instead of a cross when the latest pair is not demonstrably adjacent:
+intraday candles must be one interval apart on the same Kolkata date and daily candles must be on
+adjacent calendar dates. This conservatively skips possible crosses across trading-session boundaries.
 
 The `candlestick-patterns` engine evaluates only the latest completed candle and, for two-candle
 patterns, the immediately preceding completed candle. Implemented identifiers are in the Java
@@ -103,7 +175,7 @@ Two-candle patterns require intraday timestamps one selected interval apart on t
 dates in `Asia/Kolkata` for `1d`. Without a trading calendar this deliberately skips daily pairs
 across weekends and holidays, and reports `DEGRADED` when the prior candle is missing or not adjacent.
 An empty broker refresh also produces `DEGRADED`. The same completion rules as the indicator engine
-apply; `SUCCESS` means evaluation completed, not that data is fresh or suitable for trading.
+apply; the status remains `DEGRADED` even when patterns can be evaluated.
 
 The other candle-based research engines report evidence using completed candles only:
 
@@ -133,10 +205,8 @@ To try stock depth, restart the application and send the same analysis request w
 Stock tokens in the configured universe should be verified before relying on them. Broker market
 hours, entitlement, rate limits, and data availability may affect the response.
 
-The first four components require 20 or 21 candles, mark an empty refresh as degraded, and do not
-verify candle freshness, missing sessions or gaps. Groups can span sessions, weekends, or missing
-candles. `SUCCESS` means only that the calculation completed; coverage percentage changes as engines
-are added and is not a measure of trading readiness.
+These candle calculations remain `DEGRADED` because data quality is not fully verified. Groups can
+span sessions, weekends, or missing candles.
 
 Other useful endpoints: `GET /api/v1/health`, `GET /api/v1/instruments`, and the existing
 `GET /api/market/websocket/status`. The instrument list is configured data, not a guarantee of
@@ -161,12 +231,13 @@ are hypotheses to validate, not guarantees.
 - The existing application, H2 database, and Angel One integration are being evolved rather than replaced.
 - `POST /api/v1/analysis/analyze` prepares the selected candle timeframe, persists candles, attempts the
   configured live feed where supported, and invokes registered engines.
-- Eleven components are wired into the workflow: live-tick and historical-candle quality, the SMA,
-  RSI and pattern engines, five basic candle research engines, and stock FULL quote liquidity.
+- Fourteen components are wired into the workflow: live-tick and historical-candle quality, the SMA,
+  EMA, MACD, RSI, EMA crossover and pattern engines, five basic candle research engines, and stock FULL quote liquidity.
   Index depth is not supported.
   Existing option indicator, prediction, and scalping services remain separate.
-- The candle fetch tracks requested ranges and refreshes a recent overlap, but does not detect internal
-  gaps, prove completeness, or account for corporate actions. The tick time is app receipt time.
+- The candle fetch tracks requested ranges and refreshes a recent overlap; the quality engine checks
+  same-date intraday spacing and optional manual sessions, but does not prove completeness or account
+  for corporate actions. WebSocket exchange time is stored separately from receipt time for binary ticks.
 - Historical fetching has also succeeded against the user's live broker account; fresh live ticks
   were observed during market hours on December 2, 2026. Stock FULL quote depth still needs live
   verification with the user's account.
@@ -176,6 +247,15 @@ are hypotheses to validate, not guarantees.
   WebSocket mapping supports NIFTY and BANKNIFTY, not arbitrary configured stocks.
 
 ### Next implementation milestones
+
+The user selected an EMA(20)/EMA(50) long/short research baseline, simulated as index points rather
+than executable NIFTY trades or monetary P&L. Proposed fills are at the next observed candle's open
+with configurable point costs. Backtests must be blocked until candle and session completeness can
+be verified. Stop-loss and maximum cumulative realized loss for each run must be explicitly configured;
+manual paper observations are planned without automatic orders, and a stop exit should use the first
+supplied price crossing the stop, even if worse than the stop. These simulation, risk and paper-trading
+capabilities are **not implemented**. Further fill, data quality and persistence details require
+specification before implementation.
 
 1. **Stabilize the foundation:** correct malformed-request handling; verify authentication and a live
    candle request with the user's configured account; validate WebSocket connectivity and status.
@@ -221,7 +301,7 @@ The proposed eight areas group existing and future components; they are not eigh
 1. **Market data:** retain Angel One and H2; improve session calendars, candle gaps and corrections,
    exchange timestamps, instrument mappings, and live-feed and stock-depth validation.
 2. **Technical analysis:** extend the existing SMA and candlestick components incrementally with
-   independently specified indicators such as EMA, RSI, MACD, ATR and VWAP where suitable inputs exist.
+   independently specified indicators such as MACD, ATR and VWAP where suitable inputs exist.
    Existing range and pattern calculations are initial baselines, not complete implementations.
 3. **Momentum:** develop independently tested research features for momentum, trend strength,
    breakouts and volume, with explicit inputs and no assumption that they predict returns.

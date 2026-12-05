@@ -28,7 +28,7 @@ class CandlestickPatternEngineTest {
     void identifiesSingleCandleShapes(CandlestickPattern pattern, String open, String high, String low, String close) {
         AnalysisResult result = analyze(List.of(candle(0, "100", "104", "99", "103"),
                 candle(1, open, high, low, close)), 120, "AVAILABLE");
-        assertEquals(AnalysisResult.Status.SUCCESS, result.status());
+        assertEquals(AnalysisResult.Status.DEGRADED, result.status());
         assertTrue(patterns(result).contains(pattern.name()));
     }
 
@@ -44,7 +44,7 @@ class CandlestickPatternEngineTest {
         AnalysisResult result = analyze(List.of(candle(1, o2, h2, l2, c2), candle(0, o1, h1, l1, c1)),
                 120, "AVAILABLE");
         assertEquals("PATTERNS_DETECTED", result.signal());
-        assertEquals(AnalysisResult.Status.SUCCESS, result.status());
+        assertEquals(AnalysisResult.Status.DEGRADED, result.status());
         assertTrue(patterns(result).contains(pattern.name()));
     }
 
@@ -118,7 +118,7 @@ class CandlestickPatternEngineTest {
         assertFalse(patterns(incomplete).contains("BULLISH_ENGULFING"));
         AnalysisResult complete = engine.analyze(new AnalysisContext(
                 "NIFTY", "15m", START.plusSeconds(30 * 60L), candles, "AVAILABLE"));
-        assertEquals(AnalysisResult.Status.SUCCESS, complete.status());
+        assertEquals(AnalysisResult.Status.DEGRADED, complete.status());
         assertTrue(patterns(complete).contains("BULLISH_ENGULFING"));
     }
 

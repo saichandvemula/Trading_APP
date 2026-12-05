@@ -95,6 +95,11 @@ public class AngelOneWebSocketService {
         return session != null && session.isOpen();
     }
 
+    static Instant binaryExchangeTime(ByteBuffer payload) {
+        long millis = payload.slice().order(ByteOrder.LITTLE_ENDIAN).getLong(35);
+        return millis > 0 ? Instant.ofEpochMilli(millis) : null;
+    }
+
     private void subscribe(WebSocketSession webSocketSession) {
         List<String> tokens = properties.websocket().tokens();
         if (tokens == null || tokens.isEmpty()) {
@@ -140,12 +145,12 @@ public class AngelOneWebSocketService {
             String symbol = "99926009".equals(token) ? "BANKNIFTY" : "NIFTY";
             Long volume = longValue(node, "volume", "lastTradedQty");
             Long oi = longValue(node, "openInterest", "oi");
-            marketDataService.saveTick(symbol, token, ltp, volume, oi, Instant.now());
+            marketDataService.saveTick(symbol, token, ltp, volume, oi, Instant.now(), null);
         }
 
         @Override
         protected void handleBinaryMessage(WebSocketSession webSocketSession, BinaryMessage message) {
-            ByteBuffer buffer = message.getPayload().order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer buffer = message.getPayload().slice().order(ByteOrder.LITTLE_ENDIAN);
             if (buffer.remaining() < 51) {
                 log.debug("Ignoring short Angel One binary payload of {} bytes", message.getPayloadLength());
                 return;
@@ -154,10 +159,11 @@ public class AngelOneWebSocketService {
             buffer.position(2);
             buffer.get(tokenBytes);
             String token = new String(tokenBytes, StandardCharsets.UTF_8).replace("\u0000", "").trim();
+            Instant exchangeTime = binaryExchangeTime(message.getPayload());
             buffer.position(43);
             BigDecimal ltp = BigDecimal.valueOf(buffer.getLong()).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
             String symbol = "99926009".equals(token) ? "BANKNIFTY" : "NIFTY";
-            marketDataService.saveTick(symbol, token, ltp, null, null, Instant.now());
+            marketDataService.saveTick(symbol, token, ltp, null, null, Instant.now(), exchangeTime);
         }
 
         @Override

@@ -26,7 +26,7 @@ public class SupportResistanceEngine extends CandleResearchEngine {
         CandleObservation latest = candles.get(20);
         String signal = latest.close().compareTo(high) > 0 ? "CLOSE_ABOVE_RANGE"
                 : latest.close().compareTo(low) < 0 ? "CLOSE_BELOW_RANGE" : "CLOSE_INSIDE_RANGE";
-        return result(context, signal, true, List.of(
+        return result(context, signal, List.of(
                 "Latest completed candle: " + latest.time(),
                 "Latest close: " + latest.close().toPlainString(),
                 "Prior 20-candle low (candidate support): " + low.toPlainString(),

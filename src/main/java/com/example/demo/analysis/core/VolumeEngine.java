@@ -22,7 +22,7 @@ public class VolumeEngine extends CandleResearchEngine {
             return insufficient(context, 21);
         }
         if (candles.stream().anyMatch(candle -> candle.volume() == 0)) {
-            return result(context, "VOLUME_UNAVAILABLE", false,
+            return result(context, "VOLUME_UNAVAILABLE",
                     List.of("A zero-volume candle is present; volume may be unavailable for this instrument"));
         }
         BigDecimal sum = candles.subList(0, 20).stream()
@@ -30,7 +30,7 @@ public class VolumeEngine extends CandleResearchEngine {
         BigDecimal latest = BigDecimal.valueOf(candles.get(20).volume());
         BigDecimal average = sum.divide(BigDecimal.valueOf(20), 4, RoundingMode.HALF_UP);
         BigDecimal ratio = latest.multiply(BigDecimal.valueOf(20)).divide(sum, 4, RoundingMode.HALF_UP);
-        return result(context, "VOLUME_AVAILABLE", true, List.of(
+        return result(context, "VOLUME_AVAILABLE", List.of(
                 "Latest completed candle: " + candles.get(20).time(),
                 "Latest volume: " + latest.toPlainString(),
                 "Prior 20-candle average volume: " + average.toPlainString(),

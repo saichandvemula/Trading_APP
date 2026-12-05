@@ -42,6 +42,9 @@ public class MarketTickEntity {
     @Column(name = "tick_time", nullable = false)
     private Instant tickTime;
 
+    @Column(name = "exchange_time")
+    private Instant exchangeTime;
+
     public Long getId() {
         return id;
     }
@@ -104,5 +107,13 @@ public class MarketTickEntity {
 
     public void setTickTime(Instant tickTime) {
         this.tickTime = tickTime;
+    }
+
+    public Instant getExchangeTime() {
+        return exchangeTime;
+    }
+
+    public void setExchangeTime(Instant exchangeTime) {
+        this.exchangeTime = exchangeTime;
     }
 }

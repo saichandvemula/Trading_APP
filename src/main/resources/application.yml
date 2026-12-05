@@ -133,6 +133,9 @@ trading:
     strong-move-percent: ${SCALPING_STRONG_MOVE_PERCENT:0.20}
   data-quality:
     stale-after-seconds: ${MARKET_DATA_STALE_AFTER_SECONDS:60}
+  calendar:
+    source: ""
+    sessions: {}
   candles:
     one-minute-lookback-days: ${CANDLE_ONE_MINUTE_LOOKBACK_DAYS:5}
     one-day-lookback-days: ${CANDLE_ONE_DAY_LOOKBACK_DAYS:60}

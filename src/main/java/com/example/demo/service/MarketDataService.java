@@ -28,7 +28,8 @@ public class MarketDataService {
             BigDecimal lastTradedPrice,
             Long volume,
             Long openInterest,
-            Instant tickTime
+            Instant tickTime,
+            Instant exchangeTime
     ) {
         String normalizedSymbol = normalize(symbol);
         MarketTickEntity entity = new MarketTickEntity();
@@ -39,6 +40,7 @@ public class MarketDataService {
         entity.setVolume(volume);
         entity.setOpenInterest(openInterest);
         entity.setTickTime(tickTime == null ? Instant.now() : tickTime);
+        entity.setExchangeTime(exchangeTime);
         MarketTickDto dto = mapperService.toDto(marketTickRepository.save(entity));
         cacheService.cacheTick(dto);
         return dto;

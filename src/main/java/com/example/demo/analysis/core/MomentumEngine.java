@@ -26,7 +26,7 @@ public class MomentumEngine extends CandleResearchEngine {
         CandleObservation first = candles.get(0);
         CandleObservation latest = candles.get(PERIOD);
         if (first.close().signum() == 0) {
-            return result(context, "UNDEFINED", false, List.of(
+            return result(context, "UNDEFINED", List.of(
                     "Rate of change cannot be calculated from a zero starting close",
                     "Starting candle: " + first.time(),
                     "Latest completed candle: " + latest.time()));
@@ -36,7 +36,7 @@ public class MomentumEngine extends CandleResearchEngine {
                 .divide(first.close(), 4, RoundingMode.HALF_UP);
         String signal = change.signum() > 0 ? "PRICE_INCREASED"
                 : change.signum() < 0 ? "PRICE_DECREASED" : "PRICE_UNCHANGED";
-        return result(context, signal, false, List.of(
+        return result(context, signal, List.of(
                 "Starting completed candle: " + first.time() + ", close: " + first.close().toPlainString(),
                 "Latest completed candle: " + latest.time() + ", close: " + latest.close().toPlainString(),
                 "Rate of change over 10 observed candle intervals: " + percent.toPlainString() + "%",

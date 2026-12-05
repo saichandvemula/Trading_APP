@@ -25,7 +25,7 @@ public class TrendEngine extends CandleResearchEngine {
         BigDecimal sum20 = sum(candles);
         int comparison = sum5.multiply(BigDecimal.valueOf(4)).compareTo(sum20);
         String signal = comparison > 0 ? "SHORT_ABOVE_LONG" : comparison < 0 ? "SHORT_BELOW_LONG" : "EQUAL";
-        return result(context, signal, true, List.of(
+        return result(context, signal, List.of(
                 "Latest completed candle: " + candles.get(19).time(),
                 "SMA(5): " + sum5.divide(BigDecimal.valueOf(5), 4, RoundingMode.HALF_UP),
                 "SMA(20): " + sum20.divide(BigDecimal.valueOf(20), 4, RoundingMode.HALF_UP),

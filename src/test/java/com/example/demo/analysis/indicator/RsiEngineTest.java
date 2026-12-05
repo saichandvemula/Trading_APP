@@ -18,6 +18,19 @@ class RsiEngineTest {
     private final RsiEngine engine = new RsiEngine();
 
     @Test
+    void matchesPublishedWilderExampleWithComparablePrecision() {
+        List<String> prices = List.of("54.8", "56.8", "57.85", "59.85", "60.57", "61.1",
+                "62.17", "60.6", "62.35", "62.15", "62.35", "61.45", "62.8", "61.37", "62.5", "62.57");
+        List<CandleObservation> candles = new ArrayList<>();
+        for (int i = 0; i < prices.size(); i++) {
+            BigDecimal price = new BigDecimal(prices.get(i));
+            candles.add(new CandleObservation(START.plusSeconds(i * 60L), price, price, price, price, 0));
+        }
+        AnalysisResult result = engine.analyze(context(candles, prices.size() * 60L, "AVAILABLE"));
+        assertTrue(result.evidence().contains("RSI(14), Wilder smoothing: 74.3355"));
+    }
+
+    @Test
     void calculatesWilderSmoothingAfterSeedAndExcludesIncompleteCandle() {
         List<CandleObservation> candles = new ArrayList<>();
         for (int i = 0; i <= 14; i++) {

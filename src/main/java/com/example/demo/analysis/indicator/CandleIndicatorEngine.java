@@ -45,16 +45,15 @@ public class CandleIndicatorEngine implements AnalysisEngine {
         }
 
         CandleObservation latest = completed.get(completed.size() - 1);
-        boolean refreshAvailable = "AVAILABLE".equals(context.candleDataStatus());
         return result(context, "INDICATORS_AVAILABLE",
-                refreshAvailable ? AnalysisResult.Status.SUCCESS : AnalysisResult.Status.DEGRADED,
+                AnalysisResult.Status.DEGRADED,
                 List.of(
                         "Latest completed candle: " + latest.time(),
                         "Latest close: " + latest.close().toPlainString(),
                         "SMA(20): " + sma(completed, SHORT_PERIOD).toPlainString(),
                         "SMA(50): " + sma(completed, LONG_PERIOD).toPlainString(),
                         "Candle refresh status: " + context.candleDataStatus(),
-                        "Candle gaps and historical corrections have not been verified",
+                        "Candle freshness, gaps, trading sessions and historical corrections have not been verified",
                         "Indicators are descriptive and are not trading recommendations"));
     }
 

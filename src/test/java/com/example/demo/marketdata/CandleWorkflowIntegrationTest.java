@@ -117,7 +117,18 @@ class CandleWorkflowIntegrationTest {
         analyze("NIFTY", "1m")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candleData.storedCandles").value(50))
-                .andExpect(jsonPath("$.totalEngines").value(11))
+                .andExpect(jsonPath("$.totalEngines").value(14))
+                .andExpect(jsonPath("$.successfulEngines").value(0))
+                .andExpect(jsonPath("$.degradedEngines").value(14))
+                .andExpect(jsonPath("$.coveragePercent").value(0))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'macd')].signal").value("INDICATOR_AVAILABLE"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'macd')].status").value("DEGRADED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'macd')].evidence",
+                        org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem("MACD(12,26): 7.0000"))))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'ema')].signal").value("INDICATOR_AVAILABLE"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'ema')].status").value("DEGRADED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'ema')].evidence",
+                        org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem("EMA(20): 40.5000"))))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'momentum')].signal").value("PRICE_INCREASED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'momentum')].status").value("DEGRADED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'momentum')].evidence",
@@ -132,12 +143,12 @@ class CandleWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.results[?(@.engineName == 'historical-candle-quality')].status")
                         .value("DEGRADED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'volume')].status").value("DEGRADED"))
-                .andExpect(jsonPath("$.results[?(@.engineName == 'trend')].status").value("SUCCESS"))
-                .andExpect(jsonPath("$.results[?(@.engineName == 'market-structure')].status").value("SUCCESS"))
-                .andExpect(jsonPath("$.results[?(@.engineName == 'support-resistance')].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'trend')].status").value("DEGRADED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'market-structure')].status").value("DEGRADED"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'support-resistance')].status").value("DEGRADED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].signal").value("INDEX_DEPTH_UNSUPPORTED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'candle-indicators')].status")
-                        .value("SUCCESS"))
+                        .value("DEGRADED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'candle-indicators')].evidence",
                         org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem("SMA(50): 25.5000"))));
     }
@@ -155,7 +166,7 @@ class CandleWorkflowIntegrationTest {
                 .thenReturn(response);
         analyze("NIFTY", "1m")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.results[?(@.engineName == 'candlestick-patterns')].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'candlestick-patterns')].status").value("DEGRADED"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'candlestick-patterns')].evidence",
                         org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem(
                                 org.hamcrest.Matchers.containsString("BULLISH_ENGULFING")))));
@@ -224,6 +235,28 @@ class CandleWorkflowIntegrationTest {
         verify(client).candleData(anyString(), org.mockito.ArgumentMatchers.eq("NSE"),
                 org.mockito.ArgumentMatchers.eq("99926000"), org.mockito.ArgumentMatchers.eq(brokerInterval),
                 anyString(), anyString());
+    }
+
+    @Test
+    void workflowReportsPotentialFifteenMinuteGap() throws Exception {
+        ObjectNode historical = mapper.createObjectNode();
+        ArrayNode data = historical.putArray("data");
+        Instant start = LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(1)
+                .atTime(10, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant();
+        for (int minutes : new int[] {0, 15, 45}) {
+            data.addArray().add(start.plus(minutes, ChronoUnit.MINUTES).atZone(ZoneId.of("Asia/Kolkata"))
+                            .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                    .add(100).add(100).add(100).add(100).add(0);
+        }
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(historical);
+
+        analyze("NIFTY", "15m").andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[?(@.engineName == 'historical-candle-quality')].signal")
+                        .value("POTENTIAL_GAPS"))
+                .andExpect(jsonPath("$.results[?(@.engineName == 'historical-candle-quality')].evidence",
+                        org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.hasItem(
+                                "Potential missing 15m intervals between observed candles: 1"))));
     }
 
     @Test
@@ -333,6 +366,76 @@ class CandleWorkflowIntegrationTest {
     }
 
     @Test
+    void outOfRangeOnlyRefreshRetainsCandlesAndDoesNotAdvanceCoverage() throws Exception {
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(response("101"))
+                .thenAnswer(invocation -> responseAt(LocalDateTime.parse(invocation.getArgument(4),
+                                DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        .atZone(ZoneId.of("Asia/Kolkata")).toInstant().minusSeconds(60), 100));
+        analyze("NIFTY", "15m").andExpect(status().isOk());
+        Instant coveredThrough = coverage.findAll().get(0).getFetchedThrough();
+        analyze("NIFTY", "15m")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candleData.status").value("REFRESH_EMPTY"))
+                .andExpect(jsonPath("$.candleData.storedCandles").value(1))
+                .andExpect(jsonPath("$.candleData.brokerCandles").value(0))
+                .andExpect(jsonPath("$.candleData.message",
+                        org.hamcrest.Matchers.containsString("Excluded 1 broker candles")));
+        assertEquals(1, candles.count());
+        assertEquals(coveredThrough, coverage.findAll().get(0).getFetchedThrough());
+    }
+
+    @Test
+    void mixedInRangeAndOutOfRangeCandlesSaveOnlyInRange() throws Exception {
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> {
+                    DateTimeFormatter format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+                    Instant from = LocalDateTime.parse(invocation.getArgument(4), format)
+                            .atZone(ZoneId.of("Asia/Kolkata")).toInstant();
+                    Instant through = LocalDateTime.parse(invocation.getArgument(5), format)
+                            .atZone(ZoneId.of("Asia/Kolkata")).toInstant();
+                    ObjectNode mixed = responseAt(from, 100);
+                    ArrayNode data = (ArrayNode) mixed.get("data");
+                    data.add(responseAt(from.minusSeconds(60), 100).get("data").get(0));
+                    data.add(responseAt(through.plusSeconds(60), 100).get("data").get(0));
+                    return mixed;
+                });
+        analyze("NIFTY", "15m").andExpect(status().isOk())
+                .andExpect(jsonPath("$.candleData.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.candleData.brokerCandles").value(1))
+                .andExpect(jsonPath("$.candleData.message",
+                        org.hamcrest.Matchers.containsString("Excluded 2 broker candles")));
+        assertEquals(1, candles.count());
+    }
+
+    @Test
+    void allOutOfRangeInitialResponseIsRetried() throws Exception {
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> responseAt(LocalDateTime.parse(invocation.getArgument(4),
+                        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        .atZone(ZoneId.of("Asia/Kolkata")).toInstant().minusSeconds(60), 100));
+        analyze("NIFTY", "15m").andExpect(status().isOk())
+                .andExpect(jsonPath("$.candleData.status").value("NO_DATA"))
+                .andExpect(jsonPath("$.candleData.brokerCandles").value(0));
+        assertEquals(0, coverage.count());
+        assertEquals(0, candles.count());
+        analyze("NIFTY", "15m").andExpect(status().isOk());
+        verify(client, org.mockito.Mockito.times(2)).candleData(
+                anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void outOfRangeCandleWithInvalidValuesIsStillRejected() throws Exception {
+        when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> responseAt(LocalDateTime.parse(invocation.getArgument(4),
+                        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        .atZone(ZoneId.of("Asia/Kolkata")).toInstant().minusSeconds(60), -1));
+        analyze("NIFTY", "15m").andExpect(status().isBadGateway());
+        assertEquals(0, coverage.count());
+        assertEquals(0, candles.count());
+    }
+
+    @Test
     void emptyInitialResponseIsRetriedRatherThanRecordedAsCovered() throws Exception {
         ObjectNode empty = mapper.createObjectNode();
         empty.putArray("data");
@@ -370,6 +473,14 @@ class CandleWorkflowIntegrationTest {
         row.add(99);
         row.add(new java.math.BigDecimal(close));
         row.add(10);
+        return response;
+    }
+
+    private ObjectNode responseAt(Instant timestamp, int price) {
+        ObjectNode response = mapper.createObjectNode();
+        response.putArray("data").addArray()
+                .add(timestamp.atZone(ZoneId.of("Asia/Kolkata")).toOffsetDateTime().toString())
+                .add(price).add(price).add(price).add(price).add(0);
         return response;
     }
 }

@@ -47,6 +47,9 @@ public class AnalysisWorkflowService {
         int successfulEngines = (int) results.stream()
                 .filter(result -> result.status() == AnalysisResult.Status.SUCCESS)
                 .count();
+        int degradedEngines = (int) results.stream()
+                .filter(result -> result.status() == AnalysisResult.Status.DEGRADED)
+                .count();
         int coveragePercent = results.isEmpty() ? 0 : successfulEngines * 100 / results.size();
 
         return new AnalysisWorkflowResponse(
@@ -57,8 +60,10 @@ public class AnalysisWorkflowService {
                 liveFeed,
                 results.size(),
                 successfulEngines,
+                degradedEngines,
                 failedEngines,
                 coveragePercent,
+                "Percentage of engines reporting SUCCESS; not calculation coverage, data completeness or accuracy",
                 results
         );
     }
