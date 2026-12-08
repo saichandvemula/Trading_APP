@@ -45,7 +45,9 @@ public class LiveFeedPreparationService {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while connecting the live feed", exception);
         } catch (ExecutionException exception) {
-            log.warn("Angel One WebSocket connection failed", exception.getCause());
+            Throwable cause = exception.getCause();
+            log.warn("Angel One WebSocket connection failed: exceptionType={}",
+                    cause == null ? "unknown" : cause.getClass().getName());
             return new LiveFeedPreparation("FAILED", "WebSocket connection failed; check application logs.");
         }
     }

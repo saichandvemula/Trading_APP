@@ -61,9 +61,9 @@ public class AngelOneWebSocketService {
         try {
             connect();
         } catch (AuthenticationRequiredException ex) {
-            log.warn("Angel One WebSocket not connected: {}", ex.getMessage());
+            log.warn("Angel One WebSocket not connected: authentication required");
         } catch (RuntimeException ex) {
-            log.warn("Angel One WebSocket connection failed: {}", ex.getMessage());
+            log.warn("Angel One WebSocket connection failed: exceptionType={}", ex.getClass().getName());
         }
     }
 
@@ -121,7 +121,7 @@ public class AngelOneWebSocketService {
             webSocketSession.sendMessage(new TextMessage(objectMapper.writeValueAsString(request)));
             log.info("Subscribed Angel One WebSocket to {} tokens", tokens.size());
         } catch (Exception ex) {
-            log.warn("Angel One WebSocket subscription failed: {}", ex.getMessage());
+            log.warn("Angel One WebSocket subscription failed: exceptionType={}", ex.getClass().getName());
         }
     }
 
@@ -169,12 +169,12 @@ public class AngelOneWebSocketService {
         @Override
         public void afterConnectionClosed(WebSocketSession webSocketSession, CloseStatus status) {
             session = null;
-            log.warn("Angel One WebSocket closed: {}", status);
+            log.warn("Angel One WebSocket closed: code={}", status.getCode());
         }
 
         @Override
         public void handleTransportError(WebSocketSession webSocketSession, Throwable exception) {
-            log.warn("Angel One WebSocket transport error: {}", exception.getMessage());
+            log.warn("Angel One WebSocket transport error: exceptionType={}", exception.getClass().getName());
         }
 
         private String text(JsonNode node, String... fields) {

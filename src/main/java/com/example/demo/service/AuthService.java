@@ -60,7 +60,7 @@ public class AuthService {
         session.setCreatedAt(Instant.now());
         session.setExpiresAt(Instant.now().plus(12, ChronoUnit.HOURS));
         authSessionRepository.save(session);
-        log.info("Angel One login succeeded for client {}", clientCode);
+        log.info("Angel One login succeeded");
         return new LoginResponse(true, clientCode, session.getCreatedAt(), session.getExpiresAt());
     }
 

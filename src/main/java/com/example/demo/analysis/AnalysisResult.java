@@ -23,7 +23,7 @@ public record AnalysisResult(
         FAILED
     }
 
-    public static AnalysisResult failed(AnalysisContext context, String engineName, RuntimeException exception) {
+    public static AnalysisResult failed(AnalysisContext context, String engineName) {
         return new AnalysisResult(
                 context.instrument(),
                 engineName,
@@ -36,7 +36,7 @@ public record AnalysisResult(
                 null,
                 null,
                 Status.FAILED,
-                exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage()
+                "Analysis engine failed; refer to server logs using the correlation ID"
         );
     }
 }

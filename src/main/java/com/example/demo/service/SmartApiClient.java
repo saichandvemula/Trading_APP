@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -16,6 +18,7 @@ import org.springframework.web.client.RestTemplate;
 @Component
 public class SmartApiClient {
 
+    private static final Logger log = LoggerFactory.getLogger(SmartApiClient.class);
     private final RestTemplate restTemplate;
     private final AngelOneProperties properties;
 
@@ -88,21 +91,23 @@ public class SmartApiClient {
                     JsonNode.class
             );
             if (response == null) {
+                log.warn("Angel One returned an empty response: endpoint={}", path);
                 throw new SmartApiException("SmartAPI returned an empty response");
             }
-            if (response.path("success").isBoolean() && !response.path("success").booleanValue()) {
-                String code = response.path("errorCode").asText("");
-                if ("AG8004".equals(code)) {
+            if ((response.path("success").isBoolean() && !response.path("success").booleanValue())
+                    || (response.has("status") && !response.path("status").asBoolean())) {
+                if ("AG8004".equals(response.path("errorCode").asText())
+                        || "AG8004".equals(response.path("errorcode").asText())) {
+                    log.warn("Angel One request rejected: endpoint={}, reason=AG8004", path);
                     throw new SmartApiException("Angel One rejected the API key (AG8004). Check ANGEL_ONE_API_KEY.");
                 }
-                throw new SmartApiException(response.path("message").asText("SmartAPI request failed"));
-            }
-            if (response.has("status") && !response.path("status").asBoolean()) {
-                throw new SmartApiException(response.path("message").asText("SmartAPI request failed"));
+                log.warn("Angel One request rejected: endpoint={}", path);
+                throw new SmartApiException("Angel One rejected the request");
             }
             return response;
         } catch (RestClientException ex) {
-            throw new SmartApiException("SmartAPI request failed: " + ex.getMessage(), ex);
+            log.warn("Angel One request failed: endpoint={}, exceptionType={}", path, ex.getClass().getName());
+            throw new SmartApiException("SmartAPI request failed", ex);
         }
     }
 }

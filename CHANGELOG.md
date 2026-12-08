@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added server-generated HTTP correlation IDs, sanitized engine/provider error handling and
+  metadata-only workflow/engine audit records; audit persistence failures fail the analysis request.
+- Return HTTP 400 for malformed or missing JSON bodies.
+- Documented the decision to organize new work by capability, drawing on `transaction_workflow`
+  without wholesale restructuring.
+- Added an independent market-regime research engine using 20- and 50-candle SMA alignment.
 - Added a degraded EMA(20)/EMA(50) crossover research observation, without simulated or live execution.
 - Exclude and report valid historical candles returned outside a requested fetch range; empty in-range
   refreshes retain stored data without advancing coverage, while malformed candles still fail.

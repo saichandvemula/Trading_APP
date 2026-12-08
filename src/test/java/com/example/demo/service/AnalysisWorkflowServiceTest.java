@@ -11,6 +11,7 @@ import com.example.demo.analysis.AnalysisContext;
 import com.example.demo.analysis.AnalysisEngine;
 import com.example.demo.analysis.AnalysisResult;
 import com.example.demo.analysis.AnalysisWorkflowResponse;
+import com.example.demo.analysis.audit.AnalysisWorkflowAuditPersistenceService;
 import com.example.demo.marketdata.CandlePreparationService;
 import com.example.demo.marketdata.CandlePreparation;
 import com.example.demo.marketdata.CandleTimeframe;
@@ -105,7 +106,9 @@ class AnalysisWorkflowServiceTest {
                                 Instant.now(), Instant.now(), 0, 0, "NO_DATA", "no data"),
                         List.of()));
         when(feed.prepare("NIFTY")).thenReturn(new LiveFeedPreparation("DISABLED", "disabled"));
-        AnalysisWorkflowResponse response = new AnalysisWorkflowService(List.of(failingEngine, successfulEngine), candles, feed)
+        AnalysisWorkflowResponse response = new AnalysisWorkflowService(
+                List.of(failingEngine, successfulEngine), candles, feed,
+                mock(AnalysisWorkflowAuditPersistenceService.class))
                 .analyze("nifty", "1m");
 
         assertEquals("NIFTY", response.instrument());

@@ -83,6 +83,32 @@ reporting `SUCCESS`. `successfulEngines`, `degradedEngines`, `failedEngines` and
 make that distinction explicit; a degraded engine can still calculate a value. None of these fields
 measures prediction accuracy, complete data, or trading readiness.
 
+### Analysis logging, errors and audit
+
+Each HTTP response includes a server-generated `X-Correlation-ID` header. The ID appears in
+application log lines for synchronous request processing; incoming client-supplied values are not
+used. Use the response header to find the workflow summary or an engine failure in server logs.
+Engine exceptions are isolated: other engines continue, the failed engine is marked `FAILED`, and
+its response contains a generic error. Logs identify the engine, instrument, timeframe and exception
+class, without the exception message or stack trace. Broker rejection and transport logs use safe
+endpoint and failure metadata rather than broker payloads or raw exception messages.
+
+Malformed or missing JSON returns HTTP 400, invalid request parameters return 400, provider errors
+return 502, and unexpected errors return 500 with a generic message. A failure to persist the
+analysis audit returns HTTP 500 with `Analysis audit persistence failed`; the request does not
+return an analysis result. Error responses retain the existing timestamp, status, error, message
+and path fields.
+
+Each analysis that passes timeframe parsing writes an atomic workflow audit to the configured H2
+database: correlation ID, instrument when valid, timeframe, start/end timestamps, workflow status,
+and each completed engine's name and status. `COMPLETED` means orchestration completed, not that
+every engine succeeded or its data was verified; inspect the engine statuses. Preparation or
+orchestration failures are recorded as `FAILED` if the audit database is available. The audit stores
+no candle data, evidence, raw error messages or credentials. Invalid timeframes, JSON/validation
+errors rejected before workflow execution, and an audit database failure do not produce an audit
+record. Market data may already have been fetched or stored before an audit failure. Audit records
+have no automatic retention policy or retrieval API yet.
+
 The optional manually maintained `trading.calendar` lists each date as a session or closure. It is
 empty by default: no holidays are assumed. Add verified dates and a source from official
 [NSE holiday notices](https://www.nseindia.com/resources/exchange-communication-holidays) and
@@ -177,6 +203,13 @@ across weekends and holidays, and reports `DEGRADED` when the prior candle is mi
 An empty broker refresh also produces `DEGRADED`. The same completion rules as the indicator engine
 apply; the status remains `DEGRADED` even when patterns can be evaluated.
 
+The `market-regime` engine uses 20- and 50-candle simple moving averages of completed closes.
+It reports `UPTREND` for a latest close above SMA(20), SMA(20) above SMA(50), and at least 0.5%
+SMA separation; it reports `DOWNTREND` for the inverse alignment. Other cases are
+`RANGE_BOUND`. Fewer than 50 completed candles return `INSUFFICIENT_DATA`. The result remains
+`DEGRADED` because candle freshness, gaps, sessions and corrections are not verified. This is a
+descriptive research baseline, not a forecast or trade recommendation.
+
 The other candle-based research engines report evidence using completed candles only:
 
 - `volume` compares the latest candle with the average of the preceding 20. A zero in this window
@@ -222,6 +255,10 @@ should be instrument-independent. Work backend-first and validate APIs before ad
 
 Use a Java-only Spring Boot modular monolith. Implement each engine as a separate, independently
 testable Java component with a shared contract; coordinate them through the single analysis workflow.
+For new work, prefer capability-oriented packages with clear controller, service, and persistence
+boundaries, inspired by the separate `transaction_workflow` project. Apply this incrementally rather
+than reorganizing existing code just to match it. Persist workflow status and audit records when the
+relevant capabilities are designed; do not copy the other project's domain logic or infrastructure.
 This is a research and paper-trading project: do not add or enable live order placement unless the
 user explicitly requests it and required checks are completed. Profitability and prediction accuracy
 are hypotheses to validate, not guarantees.
@@ -231,8 +268,9 @@ are hypotheses to validate, not guarantees.
 - The existing application, H2 database, and Angel One integration are being evolved rather than replaced.
 - `POST /api/v1/analysis/analyze` prepares the selected candle timeframe, persists candles, attempts the
   configured live feed where supported, and invokes registered engines.
-- Fourteen components are wired into the workflow: live-tick and historical-candle quality, the SMA,
-  EMA, MACD, RSI, EMA crossover and pattern engines, five basic candle research engines, and stock FULL quote liquidity.
+- Fifteen components are wired into the workflow: live-tick and historical-candle quality, the SMA,
+  EMA, MACD, RSI, EMA crossover, pattern, and market-regime engines, five basic candle research engines,
+  and stock FULL quote liquidity.
   Index depth is not supported.
   Existing option indicator, prediction, and scalping services remain separate.
 - The candle fetch tracks requested ranges and refreshes a recent overlap; the quality engine checks
@@ -241,8 +279,7 @@ are hypotheses to validate, not guarantees.
 - Historical fetching has also succeeded against the user's live broker account; fresh live ticks
   were observed during market hours on December 2, 2026. Stock FULL quote depth still needs live
   verification with the user's account.
-- Malformed JSON currently reaches the generic error handler and returns 500 instead of 400. Automatic
-  login requires configured broker credentials, including the TOTP setup secret.
+- Automatic login requires configured broker credentials, including the TOTP setup secret.
 - The configured instrument list and live subscription coverage require verification; the existing
   WebSocket mapping supports NIFTY and BANKNIFTY, not arbitrary configured stocks.
 
@@ -257,7 +294,7 @@ supplied price crossing the stop, even if worse than the stop. These simulation,
 capabilities are **not implemented**. Further fill, data quality and persistence details require
 specification before implementation.
 
-1. **Stabilize the foundation:** correct malformed-request handling; verify authentication and a live
+1. **Stabilize the foundation:** verify authentication and a live
    candle request with the user's configured account; validate WebSocket connectivity and status.
    Never commit, disclose, or log broker credentials. Rotate credentials previously in Git history.
 2. **Strengthen market data quality:** add trading-session and holiday awareness, exchange timestamps,

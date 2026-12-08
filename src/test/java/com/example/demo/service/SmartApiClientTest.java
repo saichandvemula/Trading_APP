@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpEntity;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClientException;
 import static org.mockito.Mockito.mock;
 
 class SmartApiClientTest {
@@ -61,6 +62,20 @@ class SmartApiClientTest {
         SmartApiClient client = new SmartApiClient(restTemplate, properties("test-api-key"));
 
         assertEquals(response, client.candleData("test-jwt", "NSE", "99926000", "ONE_MINUTE", "2026-11-25 00:00", "2026-11-30 15:30"));
+    }
+
+    @Test
+    void brokerRejectionAndTransportFailureDoNotExposeRawMessages() throws Exception {
+        JsonNode response = objectMapper.readTree("{\"status\":false,\"message\":\"sensitive broker detail\"}");
+        when(restTemplate.postForObject(any(String.class), any(HttpEntity.class), eq(JsonNode.class)))
+                .thenReturn(response)
+                .thenThrow(new RestClientException("sensitive transport detail"));
+        SmartApiClient client = new SmartApiClient(restTemplate, properties("test-api-key"));
+
+        assertEquals("Angel One rejected the request", assertThrows(SmartApiException.class,
+                () -> client.fullMarketQuote("jwt", "NSE", List.of("3045"))).getMessage());
+        assertEquals("SmartAPI request failed", assertThrows(SmartApiException.class,
+                () -> client.fullMarketQuote("jwt", "NSE", List.of("3045"))).getMessage());
     }
 
     @Test

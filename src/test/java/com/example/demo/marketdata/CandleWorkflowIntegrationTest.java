@@ -117,9 +117,9 @@ class CandleWorkflowIntegrationTest {
         analyze("NIFTY", "1m")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candleData.storedCandles").value(50))
-                .andExpect(jsonPath("$.totalEngines").value(14))
+                .andExpect(jsonPath("$.totalEngines").value(15))
                 .andExpect(jsonPath("$.successfulEngines").value(0))
-                .andExpect(jsonPath("$.degradedEngines").value(14))
+                .andExpect(jsonPath("$.degradedEngines").value(15))
                 .andExpect(jsonPath("$.coveragePercent").value(0))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'macd')].signal").value("INDICATOR_AVAILABLE"))
                 .andExpect(jsonPath("$.results[?(@.engineName == 'macd')].status").value("DEGRADED"))
@@ -193,7 +193,8 @@ class CandleWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].signal").value("ORDER_BOOK_AVAILABLE"));
         analyze("SBIN", "1m").andExpect(status().isOk())
                 .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].status").value("FAILED"))
-                .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].error").value("Quote request failed"));
+                .andExpect(jsonPath("$.results[?(@.engineName == 'liquidity')].error")
+                        .value("Analysis engine failed; refer to server logs using the correlation ID"));
         verify(client, org.mockito.Mockito.times(2)).fullMarketQuote("test-token", "NSE", java.util.List.of("3045"));
     }
 
@@ -279,7 +280,7 @@ class CandleWorkflowIntegrationTest {
         when(client.candleData(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(invalid);
         analyze("NIFTY", "1m").andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.message").value("SmartAPI returned duplicate historical candle timestamps"));
+                .andExpect(jsonPath("$.message").value("Market data provider request failed"));
         assertEquals(0, candles.count());
         assertEquals(0, coverage.count());
     }
